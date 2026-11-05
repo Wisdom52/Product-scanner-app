@@ -107,27 +107,49 @@ product_scanner_app/
 ## 🛠️ 4. Build & Distribution (Android APK)
 
 ### Prerequisites:
-- [Flutter SDK](https://flutter.dev/docs/get-started/install) (version `>=3.0.0`)
-- Android SDK (API Level 21 to 34)
+- [Flutter SDK](https://flutter.dev/docs/get-started/install) (version `>=3.22.0` or stable `>=3.24.x/3.47.x`)
+- Android SDK (API Level 21 minimum, compiled with SDK 36 for latest SQLite/plugins)
+- Java Development Kit (JDK 17 or higher)
+- Physical Android device with USB debugging enabled, or an Android emulator
 
 ### Steps to Run & Build:
 
-1. **Install dependencies**:
+1. **Clone the repository**:
    ```bash
-   cd product_scanner_app
+   git clone https://github.com/Wisdom52/Product-scanner-app.git
+   cd Product-scanner-app
+   ```
+
+2. **Install Flutter dependencies**:
+   ```bash
    flutter pub get
    ```
 
-2. **Run in Debug Mode (Connected Device / Emulator)**:
+3. **Verify Connected Devices**:
    ```bash
-   flutter run
+   flutter devices
    ```
 
-3. **Build Release Android APK (Direct Installation)**:
+4. **Run the App in Debug Mode (Directly on Device or Emulator)**:
    ```bash
-   flutter build apk --release
+   flutter run --debug
    ```
-   The generated APK will be located at:
-   `build/app/outputs/flutter-apk/app-release.apk`
+   Or target a specific device:
+   ```bash
+   flutter run -d <DEVICE_ID> --debug
+   ```
 
-   This standalone APK can be transferred and installed directly on any Android device without the Google Play Store.
+5. **Build Android APK**:
+   - **Debug APK**:
+     ```bash
+     flutter build apk --debug
+     ```
+     The output APK is at: `build/app/outputs/flutter-apk/app-debug.apk`
+
+   - **Release APK**:
+     ```bash
+     flutter build apk --release
+     ```
+     The output APK is at: `build/app/outputs/flutter-apk/app-release.apk`
+
+   This standalone APK can be transferred and installed directly on any Android device via USB (`adb install <path-to-apk>`) or shared directly.

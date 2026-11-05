@@ -61,7 +61,7 @@ class _MainShellState extends State<MainShell> {
         ),
         child: SafeArea(
           child: SizedBox(
-            height: 64,
+            height: 68,
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
@@ -144,10 +144,11 @@ class _MainShellState extends State<MainShell> {
         onTap: () => _onTabTapped(1),
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Container(
-              width: 48,
-              height: 48,
+              width: 44,
+              height: 44,
               decoration: BoxDecoration(
                 gradient: const LinearGradient(
                   colors: [AppColors.primary, Color(0xFFFF5530)],
@@ -158,15 +159,15 @@ class _MainShellState extends State<MainShell> {
                 boxShadow: [
                   BoxShadow(
                     color: AppColors.primary.withOpacity(0.35),
-                    blurRadius: 12,
-                    offset: const Offset(0, 4),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
                   ),
                 ],
               ),
               child: const Icon(
                 Icons.qr_code_scanner_rounded,
                 color: Colors.white,
-                size: 24,
+                size: 22,
               ),
             ),
             const SizedBox(height: 2),
