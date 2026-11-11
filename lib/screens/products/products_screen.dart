@@ -6,8 +6,8 @@ import '../../widgets/barcode_strip.dart';
 import '../../widgets/category_pill.dart';
 import '../../widgets/empty_state.dart';
 import '../scan/product_detail_sheet.dart';
-import '../scan/product_registration_sheet.dart';
 import 'product_form_dialog.dart';
+import 'product_import_dialog.dart';
 
 class ProductsScreen extends StatefulWidget {
   final VoidCallback? onDatabaseChanged;
@@ -221,6 +221,17 @@ class ProductsScreenState extends State<ProductsScreen> {
         ),
         actions: [
           IconButton(
+            tooltip: 'Import external products',
+            icon: const Icon(Icons.file_download_outlined, size: 22),
+            onPressed: () => ProductImportDialog.show(
+              context,
+              onImportCompleted: () {
+                refreshProducts();
+                widget.onDatabaseChanged?.call();
+              },
+            ),
+          ),
+          IconButton(
             tooltip: 'Sort options',
             icon: const Icon(Icons.tune_rounded, size: 20),
             onPressed: _showSortSheet,
@@ -409,7 +420,7 @@ class ProductsScreenState extends State<ProductsScreen> {
                   decoration: BoxDecoration(
                     color: AppColors.tagCoralBg,
                     borderRadius: BorderRadius.circular(9999),
-                    border: Border.all(color: AppColors.primary.withOpacity(0.2)),
+                    border: Border.all(color: AppColors.primary.withValues(alpha: 0.2)),
                   ),
                   child: Text(
                     product.category,

@@ -6,6 +6,7 @@ class CategoryPill extends StatelessWidget {
   final bool isSelected;
   final VoidCallback onTap;
   final int? count;
+  final Color selectedColor;
 
   const CategoryPill({
     super.key,
@@ -13,6 +14,7 @@ class CategoryPill extends StatelessWidget {
     required this.isSelected,
     required this.onTap,
     this.count,
+    this.selectedColor = AppColors.adminPrimary,
   });
 
   @override
@@ -20,24 +22,14 @@ class CategoryPill extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
         decoration: BoxDecoration(
-          color: isSelected ? AppColors.primary : AppColors.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(9999),
+          color: isSelected ? selectedColor : AppColors.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(20),
           border: Border.all(
-            color: isSelected ? AppColors.primary : AppColors.borderDefault,
-            width: 1,
+            color: isSelected ? selectedColor : AppColors.borderDefault,
           ),
-          boxShadow: isSelected
-              ? [
-                  BoxShadow(
-                    color: AppColors.primary.withOpacity(0.3),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ]
-              : null,
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -46,8 +38,8 @@ class CategoryPill extends StatelessWidget {
               label,
               style: TextStyle(
                 fontSize: 12,
-                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
-                color: isSelected ? Colors.white : AppColors.textPrimary,
+                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                color: isSelected ? Colors.white : AppColors.textSecondary,
               ),
             ),
             if (count != null) ...[
@@ -55,9 +47,8 @@ class CategoryPill extends StatelessWidget {
               Text(
                 '($count)',
                 style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w400,
-                  color: isSelected ? Colors.white.withOpacity(0.85) : AppColors.textMuted,
+                  fontSize: 10, fontWeight: FontWeight.w500,
+                  color: isSelected ? Colors.white70 : AppColors.textMuted,
                 ),
               ),
             ],

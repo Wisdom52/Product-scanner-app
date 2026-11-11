@@ -66,6 +66,7 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
         );
         widget.onDatabaseChanged?.call();
 
+        if (!mounted) return;
         await ProductDetailSheet.show(
           context,
           product: existingProduct,
@@ -81,6 +82,7 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
         );
         widget.onDatabaseChanged?.call();
 
+        if (!mounted) return;
         await ProductRegistrationSheet.show(
           context,
           barcode: barcode,
@@ -193,11 +195,11 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
                       // Torch Toggle
                       Container(
                         decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.92),
+                          color: Colors.white.withValues(alpha: 0.92),
                           borderRadius: BorderRadius.circular(16),
                           boxShadow: [
                             BoxShadow(
-                              color: Colors.black.withOpacity(0.1),
+                              color: Colors.black.withValues(alpha: 0.1),
                               blurRadius: 8,
                             ),
                           ],
@@ -219,7 +221,7 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                         decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.92),
+                          color: Colors.white.withValues(alpha: 0.92),
                           borderRadius: BorderRadius.circular(9999),
                         ),
                         child: Row(
@@ -249,7 +251,7 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
                       // Camera flip
                       Container(
                         decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.92),
+                          color: Colors.white.withValues(alpha: 0.92),
                           borderRadius: BorderRadius.circular(16),
                         ),
                         child: IconButton(
@@ -265,97 +267,101 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
                   ),
                 ),
 
-                const Spacer(),
-
-                // Center Reticle
-                Center(
-                  child: Container(
-                    width: 270,
-                    height: 190,
-                    decoration: BoxDecoration(
-                      border: Border.all(color: Colors.transparent),
-                    ),
-                    child: Stack(
-                      children: [
-                        // Reticle 4 Corner brackets
-                        Align(
-                          alignment: Alignment.topLeft,
-                          child: _reticleCorner(top: true, left: true),
-                        ),
-                        Align(
-                          alignment: Alignment.topRight,
-                          child: _reticleCorner(top: true, left: false),
-                        ),
-                        Align(
-                          alignment: Alignment.bottomLeft,
-                          child: _reticleCorner(top: false, left: true),
-                        ),
-                        Align(
-                          alignment: Alignment.bottomRight,
-                          child: _reticleCorner(top: false, left: false),
-                        ),
-
-                        // Animated Scanning Laser Beam
-                        AnimatedBuilder(
-                          animation: _laserAnimController,
-                          builder: (context, child) {
-                            return Positioned(
-                              top: 15 + (_laserAnimController.value * 160),
-                              left: 12,
-                              right: 12,
-                              child: Container(
-                                height: 2.5,
-                                decoration: BoxDecoration(
-                                  color: AppColors.primary,
-                                  borderRadius: BorderRadius.circular(2),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: AppColors.primary.withOpacity(0.8),
-                                      blurRadius: 10,
-                                      spreadRadius: 1,
-                                    ),
-                                  ],
+                // Center Reticle in Flexible Area
+                Expanded(
+                  child: Center(
+                    child: SingleChildScrollView(
+                      physics: const ClampingScrollPhysics(),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 270,
+                            height: 180,
+                            decoration: BoxDecoration(
+                              border: Border.all(color: Colors.transparent),
+                            ),
+                            child: Stack(
+                              children: [
+                                // Reticle 4 Corner brackets
+                                Align(
+                                  alignment: Alignment.topLeft,
+                                  child: _reticleCorner(top: true, left: true),
                                 ),
-                              ),
-                            );
-                          },
-                        ),
-                      ],
+                                Align(
+                                  alignment: Alignment.topRight,
+                                  child: _reticleCorner(top: true, left: false),
+                                ),
+                                Align(
+                                  alignment: Alignment.bottomLeft,
+                                  child: _reticleCorner(top: false, left: true),
+                                ),
+                                Align(
+                                  alignment: Alignment.bottomRight,
+                                  child: _reticleCorner(top: false, left: false),
+                                ),
+
+                                // Animated Scanning Laser Beam
+                                AnimatedBuilder(
+                                  animation: _laserAnimController,
+                                  builder: (context, child) {
+                                    return Positioned(
+                                      top: 15 + (_laserAnimController.value * 150),
+                                      left: 12,
+                                      right: 12,
+                                      child: Container(
+                                        height: 2.5,
+                                        decoration: BoxDecoration(
+                                          color: AppColors.primary,
+                                          borderRadius: BorderRadius.circular(2),
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color: AppColors.primary.withValues(alpha: 0.8),
+                                              blurRadius: 10,
+                                              spreadRadius: 1,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          // Alignment hint lozenge
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.95),
+                              borderRadius: BorderRadius.circular(9999),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: const [
+                                Icon(Icons.center_focus_strong, size: 15, color: AppColors.primary),
+                                SizedBox(width: 6),
+                                Text(
+                                  'Align barcode inside frame',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.textPrimary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
-
-                const SizedBox(height: 16),
-
-                // Alignment hint lozenge
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.95),
-                    borderRadius: BorderRadius.circular(9999),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: const [
-                      Icon(Icons.center_focus_strong, size: 16, color: AppColors.primary),
-                      SizedBox(width: 8),
-                      Text(
-                        'Align barcode inside frame',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.textPrimary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                const Spacer(),
 
                 // Bottom Manual Entry Trigger Card
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                   child: GestureDetector(
                     onTap: _showManualBarcodeDialog,
                     child: Container(
@@ -366,7 +372,7 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
                         borderRadius: BorderRadius.circular(16),
                         boxShadow: [
                           BoxShadow(
-                            color: Colors.black.withOpacity(0.15),
+                            color: Colors.black.withValues(alpha: 0.15),
                             blurRadius: 16,
                             offset: const Offset(0, 4),
                           ),

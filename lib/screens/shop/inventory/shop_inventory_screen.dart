@@ -1,0 +1,518 @@
+import 'package:flutter/material.dart';
+import '../../../models/shop.dart';
+import '../../../models/shop_item.dart';
+import '../../../services/database_helper.dart';
+import '../../../services/export_service.dart';
+import '../../../theme/app_colors.dart';
+import '../../../widgets/barcode_strip.dart';
+import '../../../widgets/category_pill.dart';
+import '../../../widgets/empty_state.dart';
+import 'shop_add_stock_sheet.dart';
+
+/// Shop Inventory Management screen for shop owners.
+/// Displays products stocked in this shop, real-time stock levels,
+/// price adjustments, quick restocking, and CSV export.
+class ShopInventoryScreen extends StatefulWidget {
+  final Shop shop;
+
+  const ShopInventoryScreen({super.key, required this.shop});
+
+  @override
+  State<ShopInventoryScreen> createState() => ShopInventoryScreenState();
+}
+
+class ShopInventoryScreenState extends State<ShopInventoryScreen> {
+  final TextEditingController _searchController = TextEditingController();
+
+  List<ShopItem> _items = [];
+  List<String> _categories = ['All'];
+  String _selectedCategory = 'All';
+  String _stockFilter = 'all'; // 'all', 'low_stock', 'out_of_stock', 'in_stock'
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    refreshInventory();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> refreshInventory() async {
+    setState(() => _isLoading = true);
+
+    try {
+      final items = await DatabaseHelper.instance.getShopInventory(
+        widget.shop.id!,
+        searchQuery: _searchController.text.trim(),
+        category: _selectedCategory,
+        stockFilter: _stockFilter,
+      );
+
+      final cats = await DatabaseHelper.instance.getCategories();
+
+      if (mounted) {
+        setState(() {
+          _items = items;
+          _categories = ['All', ...cats];
+          _isLoading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _quickAdjustStock(ShopItem item, int delta) async {
+    await DatabaseHelper.instance.adjustShopStock(widget.shop.id!, item.barcode, delta);
+    refreshInventory();
+  }
+
+  Future<void> _editItemPrice(ShopItem item) async {
+    final priceController = TextEditingController(text: item.sellingPrice.toStringAsFixed(0));
+    final costController = TextEditingController(text: item.costPrice > 0 ? item.costPrice.toStringAsFixed(0) : '');
+
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Edit Price: ${item.productName}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: priceController,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                labelText: 'Selling Price (${widget.shop.currency})',
+                prefixText: '${widget.shop.currency} ',
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: costController,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                labelText: 'Cost / Buy Price (${widget.shop.currency})',
+                prefixText: '${widget.shop.currency} ',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.secondary, foregroundColor: Colors.white),
+            child: const Text('Save Price'),
+          ),
+        ],
+      ),
+    );
+
+    if (result == true) {
+      final newPrice = double.tryParse(priceController.text) ?? item.sellingPrice;
+      final newCost = double.tryParse(costController.text) ?? item.costPrice;
+
+      await DatabaseHelper.instance.setShopInventoryItem(
+        shopId: widget.shop.id!,
+        barcode: item.barcode,
+        sellingPrice: newPrice,
+        costPrice: newCost,
+        stockQuantity: item.stockQuantity,
+        lowStockThreshold: item.lowStockThreshold,
+        shelfLocation: item.shelfLocation,
+      );
+
+      refreshInventory();
+    }
+  }
+
+  Future<void> _confirmRemoveItem(ShopItem item) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove from Shop?'),
+        content: Text('Remove "${item.productName}" from your shop inventory? Master catalog details will not be deleted.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.error, foregroundColor: Colors.white),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm == true) {
+      await DatabaseHelper.instance.removeShopItem(widget.shop.id!, item.barcode);
+      refreshInventory();
+    }
+  }
+
+  Future<void> _exportInventory() async {
+    try {
+      final file = await ExportService.instance.exportShopInventoryToCsv(widget.shop.id!, widget.shop.name);
+      await ExportService.instance.shareFile(file, subject: '${widget.shop.name} Inventory Report');
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to export inventory: $e')),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.white,
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Shop Inventory',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+            ),
+            Text(
+              '${_items.length} items stocked in ${widget.shop.name}',
+              style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'Export CSV',
+            icon: const Icon(Icons.file_download_outlined, color: AppColors.secondary),
+            onPressed: _exportInventory,
+          ),
+          IconButton(
+            tooltip: 'Refresh',
+            icon: const Icon(Icons.refresh, color: AppColors.textPrimary),
+            onPressed: refreshInventory,
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () {
+          ShopAddStockSheet.show(
+            context,
+            shop: widget.shop,
+            barcode: '',
+            onInventoryChanged: refreshInventory,
+          );
+        },
+        backgroundColor: AppColors.secondary,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.add_shopping_cart_rounded),
+        label: const Text('Add via Barcode', style: TextStyle(fontWeight: FontWeight.w700)),
+      ),
+      body: Column(
+        children: [
+          // Search Bar
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: TextField(
+              controller: _searchController,
+              decoration: InputDecoration(
+                hintText: 'Search shop inventory by name, brand, barcode...',
+                prefixIcon: const Icon(Icons.search, size: 20),
+                suffixIcon: _searchController.text.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.clear, size: 18),
+                        onPressed: () {
+                          _searchController.clear();
+                          refreshInventory();
+                        },
+                      )
+                    : null,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              onChanged: (_) => refreshInventory(),
+            ),
+          ),
+
+          // Stock Status Filter Chips (All, Low Stock, Out of Stock, In Stock)
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            child: Row(
+              children: [
+                _buildStatusFilterPill('All Stock', 'all'),
+                _buildStatusFilterPill('In Stock', 'in_stock'),
+                _buildStatusFilterPill('Low Stock Alert', 'low_stock', isWarning: true),
+                _buildStatusFilterPill('Out of Stock', 'out_of_stock', isAlert: true),
+              ],
+            ),
+          ),
+
+          // Category Pills
+          if (_categories.length > 1) ...[
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: Row(
+                children: _categories.map((c) {
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: CategoryPill(
+                      label: c,
+                      isSelected: _selectedCategory == c,
+                      selectedColor: AppColors.shopPrimary,
+                      onTap: () {
+                        setState(() => _selectedCategory = c);
+                        refreshInventory();
+                      },
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
+          ],
+
+          const Divider(height: 1, color: AppColors.borderDefault),
+
+          // Inventory List
+          Expanded(
+            child: _isLoading
+                ? const Center(child: CircularProgressIndicator())
+                : _items.isEmpty
+                    ? Center(
+                        child: EmptyStateWidget(
+                          icon: Icons.inventory_2_outlined,
+                          title: 'No inventory items found',
+                          description: _searchController.text.isNotEmpty
+                              ? 'No items match your search or filter.'
+                              : 'Tap "+ Add via Barcode" to reference items from the central master database.',
+                        ),
+                      )
+                    : ListView.separated(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
+                        itemCount: _items.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 10),
+                        itemBuilder: (ctx, i) {
+                          final it = _items[i];
+                          return _buildInventoryCard(it);
+                        },
+                      ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStatusFilterPill(String label, String value, {bool isWarning = false, bool isAlert = false}) {
+    final isSelected = _stockFilter == value;
+    Color activeColor = AppColors.secondary;
+    if (isWarning) activeColor = AppColors.tagAmberText;
+    if (isAlert) activeColor = AppColors.error;
+
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: FilterChip(
+        label: Text(label),
+        selected: isSelected,
+        labelStyle: TextStyle(
+          fontSize: 11,
+          fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+          color: isSelected ? Colors.white : AppColors.textSecondary,
+        ),
+        backgroundColor: Colors.grey.shade100,
+        selectedColor: activeColor,
+        checkmarkColor: Colors.white,
+        showCheckmark: false,
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: isSelected ? activeColor : AppColors.borderDefault),
+        ),
+        onSelected: (_) {
+          setState(() => _stockFilter = value);
+          refreshInventory();
+        },
+      ),
+    );
+  }
+
+  Widget _buildInventoryCard(ShopItem item) {
+    Color badgeBg = AppColors.tagGreenBg;
+    Color badgeText = AppColors.tagGreenText;
+    String statusLabel = '${item.stockQuantity} in stock';
+
+    if (item.isOutOfStock) {
+      badgeBg = AppColors.errorBg;
+      badgeText = AppColors.error;
+      statusLabel = 'OUT OF STOCK';
+    } else if (item.isLowStock) {
+      badgeBg = AppColors.tagAmberBg;
+      badgeText = AppColors.tagAmberText;
+      statusLabel = 'LOW: ${item.stockQuantity} left';
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: item.isLowStock || item.isOutOfStock ? badgeText.withValues(alpha: 0.4) : AppColors.borderDefault,
+          width: item.isLowStock || item.isOutOfStock ? 1.5 : 1,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.02),
+            blurRadius: 4,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Top Row: Category & Status Badge
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: AppColors.tagVioletBg,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  item.category,
+                  style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppColors.secondary),
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (item.shelfLocation.isNotEmpty) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade100,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.shelves, size: 12, color: AppColors.textMuted),
+                      const SizedBox(width: 3),
+                      Text(item.shelfLocation, style: const TextStyle(fontSize: 10, color: AppColors.textSecondary)),
+                    ],
+                  ),
+                ),
+              ],
+              const Spacer(),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(color: badgeBg, borderRadius: BorderRadius.circular(6)),
+                child: Text(
+                  statusLabel,
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: badgeText),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+
+          // Product Name & Brand
+          Text(
+            item.productName,
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            '${item.brand} • ${item.unitSize}',
+            style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+          ),
+          const SizedBox(height: 8),
+
+          // Barcode Strip
+          BarcodeStrip(barcode: item.barcode),
+          const SizedBox(height: 10),
+
+          const Divider(height: 1, color: AppColors.borderDefault),
+          const SizedBox(height: 10),
+
+          // Pricing & Quick Restock Controls
+          Row(
+            children: [
+              // Price
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Selling Price', style: TextStyle(fontSize: 10, color: AppColors.textMuted)),
+                  InkWell(
+                    onTap: () => _editItemPrice(item),
+                    child: Row(
+                      children: [
+                        Text(
+                          '${widget.shop.currency} ${item.sellingPrice.toStringAsFixed(0)}',
+                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: AppColors.secondary),
+                        ),
+                        const SizedBox(width: 4),
+                        const Icon(Icons.edit_outlined, size: 14, color: AppColors.secondary),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const Spacer(),
+
+              // Quick Restock Buttons
+              const Text('Restock:', style: TextStyle(fontSize: 11, color: AppColors.textMuted)),
+              const SizedBox(width: 6),
+              _buildRestockBtn(item, '+1', 1),
+              const SizedBox(width: 4),
+              _buildRestockBtn(item, '+5', 5),
+              const SizedBox(width: 4),
+              _buildRestockBtn(item, '+10', 10),
+
+              const SizedBox(width: 6),
+              // More Actions Popup
+              PopupMenuButton<String>(
+                icon: const Icon(Icons.more_vert, size: 18, color: AppColors.textMuted),
+                padding: EdgeInsets.zero,
+                onSelected: (val) {
+                  if (val == 'edit') {
+                    _editItemPrice(item);
+                  } else if (val == 'remove') {
+                    _confirmRemoveItem(item);
+                  }
+                },
+                itemBuilder: (ctx) => [
+                  const PopupMenuItem(value: 'edit', child: Text('Edit Price & Location')),
+                  const PopupMenuItem(
+                    value: 'remove',
+                    child: Text('Remove from Shop', style: TextStyle(color: AppColors.error)),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRestockBtn(ShopItem item, String label, int delta) {
+    return InkWell(
+      onTap: () => _quickAdjustStock(item, delta),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+        decoration: BoxDecoration(
+          color: AppColors.tagVioletBg,
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(
+          label,
+          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.secondary),
+        ),
+      ),
+    );
+  }
+}

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'screens/main_shell.dart';
+import 'screens/root_navigation.dart';
+import 'services/app_mode_service.dart';
 import 'services/database_helper.dart';
 import 'theme/app_theme.dart';
 
@@ -20,6 +21,9 @@ void main() async {
   // Initialize SQLite database instance eagerly
   await DatabaseHelper.instance.database;
 
+  // Initialize App Mode & Shop Service
+  await AppModeService.instance.init();
+
   runApp(const StockPulseApp());
 }
 
@@ -29,10 +33,10 @@ class StockPulseApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'StockPulse Scanner',
+      title: 'StockPulse Scanner & Retail',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
-      home: const MainShell(),
+      home: const RootNavigation(),
     );
   }
 }

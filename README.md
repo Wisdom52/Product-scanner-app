@@ -1,155 +1,205 @@
 # Product Scanner & Database Management App (StockPulse)
 
-An offline-first Android mobile application built with **Flutter**, **Dart**, **SQLite**, and **`mobile_scanner`** for scanning, identifying, registering, storing, and managing fast-moving consumer products (FMCG) using barcodes.
+An offline-first Android mobile application built with **Flutter**, **Dart**, **SQLite (sqflite)**, and **`mobile_scanner`** for two distinct user roles: **Administrators** who manage the master FMCG product catalog, and **Shop Owners / Merchants** who run their shop inventory, POS cashier, sales tracking, and reports — all referencing the central SQLite database without filling in product details themselves.
 
-Designed with the **Warm Minimal Utility** aesthetic from the Stitch UI specifications while strictly enforcing the product specification defined in `DESCRIPTION.docx`.
-
----
-
-## 🎯 1. Alignment with `DESCRIPTION.docx`
-
-The Stitch UI prototype featured advanced warehouse inventory features (e.g. stock quantities, quick +1 counters, bin/dock locations, valuation, reorder warnings) that exceeded the scope of the core project. 
-
-In this application, those extra features have been stripped back to strictly match **Section 6 & Section 11 of `DESCRIPTION.docx`**:
-
-### Exactly 5 Required Product Fields:
-1. **Barcode**: Automatically populated by the scanner, unique, and read-only by default.
-2. **Product Name**: Required descriptive name (e.g., *Pembe Maize Meal Flour*).
-3. **Brand**: Required brand name (e.g., *Pembe Flour Mills*).
-4. **Product Category**: Required classification (e.g., *Food & Staples*, *Dairy*, *Beverages*).
-5. **Unit / Package Size**: Required sizing (e.g., *2 kg*, *500 ml*, *200 g*, *Pack of 6*).
-
-> **Excluded per Section 11**: No selling price, no stock inventory counts, no warehouse bays, no expiry dates, no manufacturer addresses, and no product photographs.
+Designed with the **Warm Minimal Utility** aesthetic while strictly enforcing the product specification defined in `DESCRIPTION.docx`.
 
 ---
 
-## 📱 2. Four Main Sections (Section 5)
+## 🧭 Dual Role Architecture
 
-### 2.1 Dashboard (`DashboardScreen`)
-- **Total Registered Products**: Live count of SQLite database records.
-- **Total Product Categories**: Unique classifications count.
-- **Recently Added Products**: Horizontal scrolling typographic cards.
-- **Recently Scanned Products**: Real-time audit log of recent barcode scans (with match status).
-- **Single-Tap Actions**: Quick Scan, View All Products, and Export Data.
+| Role | Access | Key Capability |
+|---|---|---|
+| **Administrator** | Master Catalog + All Shops | Scan & register new barcodes; manage FMCG catalog; oversee registered shops |
+| **Shop Owner / Merchant** | Their Shop Only | Scanner lookup references SQLite only; set shop prices & stock; run POS checkout |
 
-### 2.2 Scan (`ScanScreen`)
-- Fullscreen camera viewfinder powered by `mobile_scanner`.
-- Torch / flashlight toggle, camera flip, and targeting reticle with animated laser beam.
-- **Workflow**:
-  - **Existing Barcode**: Automatically queries SQLite, displays all 5 fields in `ProductDetailSheet`.
-  - **Unmapped Barcode**: Automatically displays the 5-field `ProductRegistrationSheet` with the scanned barcode locked in place. Prevents duplicate registrations.
-- Manual barcode keyboard entry dialog for damaged labels or testing.
+Switch between roles via the **"Shop Portal"** banner on the Admin Dashboard, or via the **"Switch"** button in any Shop shell.
 
-### 2.3 Products (`ProductsScreen`)
-- Full catalog view of all products stored in SQLite.
-- Real-time search across barcode, product name, and brand.
-- Horizontal category filter pills (*All*, *Food & Staples*, *Beverages*, *Personal Care*, etc.).
-- Sort bottom sheet (Product name A-Z, Brand A-Z, Recently Added).
-- Full CRUD operations:
-  - View details.
-  - Edit product information.
-  - Permanent deletion with confirmation prompt.
-- Floating Action Button to manually register products.
-
-### 2.4 Export (`ExportScreen`)
-- **CSV Spreadsheet (`.csv`)**: RFC 4180 standard file format with all 5 fields + registration timestamps. Opens directly in Excel or Google Sheets.
-- **JSON Database Backup (`.json`)**: Complete raw database backup.
-- **Native Android Sharing**: Share exports via Bluetooth, WhatsApp, email, or Google Drive via `share_plus`.
+> **Core Shop Rule**: Shop owners can **never fill in product details** (name, brand, category, unit size). Their scanner only references the central SQLite master catalog. If a barcode is not in the catalog, they are shown a clear message directing them to contact the Administrator.
 
 ---
 
-## 📂 3. Project Structure
+## 🔴 Administrator Side (Original + New)
+
+### 1. Dashboard (`DashboardScreen`)
+- Total registered products & categories — live SQLite counts.
+- Recently added products (horizontal carousel).
+- Recently scanned barcodes with match status.
+- **New: Shop Owners Portal Banner** — one-tap access to register or enter any shop.
+
+### 2. Master Scan (`ScanScreen`)
+- Fullscreen camera with laser animation, torch, and camera flip.
+- Existing barcode → opens `ProductDetailSheet`.
+- New barcode → opens 5-field `ProductRegistrationSheet`.
+- Manual keyboard entry for damaged labels.
+
+### 3. Product Catalog (`ProductsScreen`)
+- Full CRUD on all 5-field master products.
+- Real-time search, category filter pills, sort sheet.
+
+### 4. Shops (`AdminShopsScreen`) ← **New Tab**
+- View all registered merchant shop accounts with inventory counts.
+- Create new shop accounts (name, owner, phone, location, currency).
+- One-click **"Open Shop"** to impersonate any merchant's workspace.
+- Delete shop accounts (cascades all inventory & sales).
+
+### 5. Data Sync, Export & Import (`ExportScreen` & `ProductImportDialog`)
+- **External Products Import**: Ingest bulk external product catalogs directly into the central SQLite database from device storage (`.csv`, `.json`, `.txt`) or pasted clipboard text.
+- **Smart Column Detection**: Automatically detects headers (`Barcode`, `Name`, `Brand`, `Category`, `Unit Size`) across common naming conventions, with fallbacks for missing fields.
+- **Conflict Resolution**: Switch between safe duplicate skipping or in-place detail updating for existing barcodes.
+- **Interactive Previews**: Review all parsed records before committing to the SQLite database.
+- **Built-in Sample Templates**: 1-tap sample CSV and JSON generators for rapid testing.
+- **Catalog Exports**: CSV and JSON exports of the master product catalog, plus a multi-shop directory summary export.
+
+---
+
+## 🟣 Shop Owner Side (All New)
+
+### Shop Shell Navigation (5 Tabs)
+| Tab | Screen | Description |
+|---|---|---|
+| Overview | `ShopDashboardScreen` | Business KPIs, low-stock alerts, recent sales feed |
+| Cashier POS | `ShopPosScreen` | Full barcode checkout register |
+| Lookup (center) | `ShopAddStockSheet` | Scan / type barcode → reference SQLite master catalog |
+| My Stock | `ShopInventoryScreen` | Shop inventory with quick restock & price edit |
+| Sales | `ShopSalesHistoryScreen` | Full transaction audit log with digital receipts |
+
+### Shop Dashboard (`ShopDashboardScreen`)
+- **KPI Cards**: Today's Sales Revenue, Today's Profit, Orders Count, Total Stock Units.
+- **Low Stock Alert Panel**: Items at or below their alert threshold with one-tap +10 restock button.
+- **Quick Actions**: "Open POS" and "Lookup Barcode" shortcuts.
+- **Recent Sales Feed**: Last 5 checkouts with receipt preview.
+
+### POS Cashier Register (`ShopPosScreen`)
+- Scan barcodes in real-time with the camera (compact inline viewfinder).
+- Manual barcode keyboard entry for each line item.
+- **Pick from Stock** bottom sheet for no-scanner browsing.
+- Cart with quantity steppers and subtotal display.
+- Checkout Sheet:
+  - Payment method: **Cash / M-Pesa / Card**.
+  - Cash: auto-calculates change due with quick denomination buttons.
+- **On Confirm**: atomic SQLite transaction — records sale + deducts stock simultaneously.
+- **Digital Receipt** dialog displayed immediately on completion (shareable as a `.txt` file).
+
+### Barcode Lookup / Add Stock (`ShopAddStockSheet`)
+- Shop owner enters or scans a barcode.
+- **If found in master catalog**: product details shown as **locked read-only** (name, brand, category, unit size from SQLite). Shop owner then sets:
+  - Selling Price (required)
+  - Cost / Buy Price (for profit tracking)
+  - Stock Quantity (with quick +5 / +10 / +20 / +50 buttons)
+  - Low Stock Alert Threshold
+  - Shelf / Aisle Location
+- **If NOT found in catalog**: clear warning explaining the 'Admin-only' restriction, with a "Switch to Admin" shortcut button.
+
+### Shop Inventory Manager (`ShopInventoryScreen`)
+- Full list of products stocked in this specific shop.
+- Search bar + category filter pills + stock status filters (All / In Stock / Low Stock / Out of Stock).
+- Per-item quick restock buttons (+1, +5, +10).
+- One-tap price editor dialog.
+- Low-stock / out-of-stock visual badges with colored borders.
+- Barcode strip, shelf location, and category labels per card.
+- **CSV Inventory Export** via share sheet.
+
+### Sales History & Transactions (`ShopSalesHistoryScreen`)
+- Complete ordered list of all completed POS transactions.
+- Shows receipt number, date, payment method, item count, total revenue, and gross profit per row.
+- Tap any transaction to open the full **Receipt Dialog**.
+- **CSV Sales Export** with all fields including cost and profit.
+
+### Digital Receipts (`ReceiptDialog`)
+- Thermal-printer style formatted dialog with:
+  - Shop name, location, phone.
+  - Receipt number, date/time, payment method.
+  - Itemized line list (name, qty × price, subtotal).
+  - Total due, cash tendered, change due.
+- **Share button**: exports a `.txt` receipt via Android share sheet (WhatsApp, email, etc.).
+
+---
+
+## 🗄️ Database Schema (SQLite — v2)
+
+| Table | Purpose |
+|---|---|
+| `products` | Master FMCG catalog (Admin writes; Shops read-only via JOINs) |
+| `scan_history` | Barcode audit log for Admin Dashboard |
+| `shops` | Merchant shop account registry |
+| `shop_inventory` | Per-shop pricing, stock levels, threshold, shelf location |
+| `sales` | Completed POS transactions |
+| `sale_items` | Line items per sale |
+
+---
+
+## 📂 Project Structure
 
 ```
-product_scanner_app/
-├── android/
-│   ├── app/
-│   │   ├── build.gradle               # minSdkVersion 21, compileSdkVersion 34
-│   │   └── src/main/
-│   │       ├── AndroidManifest.xml    # Camera permissions & hardware declarations
-│   │       └── kotlin/com/example/product_scanner_app/MainActivity.kt
-│   ├── build.gradle
-│   └── settings.gradle
-├── lib/
-│   ├── main.dart                      # App entry point & SQLite initialization
-│   ├── models/
-│   │   ├── product.dart               # Strict 5-field product model
-│   │   └── scan_record.dart           # Scan history audit log model
-│   ├── services/
-│   │   ├── database_helper.dart       # SQLite database helper (CRUD & indexing)
-│   │   └── export_service.dart        # CSV & JSON export generator
-│   ├── theme/
-│   │   ├── app_colors.dart            # Warm Minimal Utility palette
-│   │   └── app_theme.dart             # Plus Jakarta Sans typography
-│   ├── widgets/
-│   │   ├── barcode_strip.dart         # Barcode number & simulated barcode graphic
-│   │   ├── category_pill.dart         # Category pill filter
-│   │   ├── empty_state.dart           # Clean empty state widget
-│   │   └── stat_card.dart             # Dashboard metric card
-│   └── screens/
-│       ├── main_shell.dart            # Bottom navigation bar with central Scan FAB
-│       ├── dashboard/
-│       │   └── dashboard_screen.dart  # Overview metrics, recent products, and scan feed
-│       ├── scan/
-│       │   ├── scan_screen.dart       # Camera scanner & overlay reticle
-│       │   ├── product_detail_sheet.dart      # Matched product viewer
-│       │   └── product_registration_sheet.dart# 5-field registration modal
-│       ├── products/
-│       │   ├── products_screen.dart   # Searchable catalog & category filtering
-│       │   └── product_form_dialog.dart       # Manual entry & product editor
-│       └── export/
-│           └── export_screen.dart     # CSV / JSON exporter with share sheet
-└── pubspec.yaml                       # Dependencies: sqflite, mobile_scanner, csv, share_plus
+lib/
+├── main.dart                                 # App entry + AppModeService init
+├── models/
+│   ├── product.dart                          # 5-field FMCG master product
+│   ├── scan_record.dart                      # Admin scan history record
+│   ├── shop.dart                             # Merchant shop account
+│   ├── shop_item.dart                        # Shop inventory item (JOINed)
+│   ├── sale.dart                             # POS sale header + line items
+│   └── cart_item.dart                        # Transient POS cart line
+├── services/
+│   ├── database_helper.dart                  # SQLite — all CRUD, batch import, POS txn, metrics
+│   ├── export_service.dart                   # CSV / JSON export (master + shop inventory/sales)
+│   ├── import_service.dart                   # CSV / JSON external file parsing & ingestion
+│   └── app_mode_service.dart                 # Admin ↔ Shop Owner role switcher (ChangeNotifier)
+├── screens/
+│   ├── root_navigation.dart                  # Role router: Admin → MainShell, Shop → ShopShell
+│   ├── main_shell.dart                       # Admin bottom nav (5 tabs)
+│   ├── dashboard/dashboard_screen.dart       # Admin KPI + recent products/scans
+│   ├── scan/                                 # Admin barcode scanner + product sheets
+│   ├── products/                             # Admin CRUD catalog & ProductImportDialog
+│   ├── admin/admin_shops_screen.dart         # Admin: manage merchant shop accounts
+│   ├── export/export_screen.dart             # Admin CSV/JSON export & import launcher
+│   └── shop/
+│       ├── shop_shell.dart                   # Shop bottom nav (5 tabs)
+│       ├── account/shop_dialogs.dart         # Create Shop + Switch Profile dialogs
+│       ├── dashboard/shop_dashboard_screen.dart
+│       ├── pos/shop_pos_screen.dart          # Cashier POS register
+│       ├── inventory/
+│       │   ├── shop_inventory_screen.dart
+│       │   └── shop_add_stock_sheet.dart     # Barcode lookup (SQLite read-only for shops)
+│       ├── sales/shop_sales_history_screen.dart
+│       └── receipt_dialog.dart               # Digital receipt viewer + sharer
+├── theme/                                    # Warm Minimal Utility palette + typography
+└── widgets/                                  # Stat cards, barcode strip, category pills, empty states
 ```
 
 ---
 
-## 🛠️ 4. Build & Distribution (Android APK)
+## 🛠️ Build & Run
 
 ### Prerequisites:
-- [Flutter SDK](https://flutter.dev/docs/get-started/install) (version `>=3.22.0` or stable `>=3.24.x/3.47.x`)
-- Android SDK (API Level 21 minimum, compiled with SDK 36 for latest SQLite/plugins)
-- Java Development Kit (JDK 17 or higher)
-- Physical Android device with USB debugging enabled, or an Android emulator
+- Flutter SDK ≥ 3.22 (tested on 3.47.9 stable)
+- Android SDK API 21+
+- JDK 17+
 
-### Steps to Run & Build:
+```bash
+# Install dependencies
+flutter pub get
 
-1. **Clone the repository**:
-   ```bash
-   git clone https://github.com/Wisdom52/Product-scanner-app.git
-   cd Product-scanner-app
-   ```
+# Run on device / emulator
+flutter run
 
-2. **Install Flutter dependencies**:
-   ```bash
-   flutter pub get
-   ```
+# Build release APK
+flutter build apk --release
+```
 
-3. **Verify Connected Devices**:
-   ```bash
-   flutter devices
-   ```
+APK output: `build/app/outputs/flutter-apk/app-release.apk`
 
-4. **Run the App in Debug Mode (Directly on Device or Emulator)**:
-   ```bash
-   flutter run --debug
-   ```
-   Or target a specific device:
-   ```bash
-   flutter run -d <DEVICE_ID> --debug
-   ```
+---
 
-5. **Build Android APK**:
-   - **Debug APK**:
-     ```bash
-     flutter build apk --debug
-     ```
-     The output APK is at: `build/app/outputs/flutter-apk/app-debug.apk`
+## 📦 Key Dependencies
 
-   - **Release APK**:
-     ```bash
-     flutter build apk --release
-     ```
-     The output APK is at: `build/app/outputs/flutter-apk/app-release.apk`
-
-   This standalone APK can be transferred and installed directly on any Android device via USB (`adb install <path-to-apk>`) or shared directly.
+| Package | Purpose |
+|---|---|
+| `sqflite` | Local SQLite database (all offline data) |
+| `mobile_scanner` | Barcode camera scanning |
+| `csv` | CSV export |
+| `share_plus` | Native Android file sharing |
+| `intl` | Date/time formatting |
+| `google_fonts` | Plus Jakarta Sans typography |
+| `path_provider` | File system path resolution |

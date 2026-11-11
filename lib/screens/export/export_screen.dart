@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../services/database_helper.dart';
 import '../../services/export_service.dart';
 import '../../theme/app_colors.dart';
+import '../products/product_import_dialog.dart';
 
 class ExportScreen extends StatefulWidget {
   const ExportScreen({super.key});
@@ -14,6 +15,7 @@ class ExportScreen extends StatefulWidget {
 class _ExportScreenState extends State<ExportScreen> {
   int _totalProducts = 0;
   int _totalCategories = 0;
+  int _totalShops = 0;
   bool _isLoading = true;
   bool _isExporting = false;
 
@@ -31,10 +33,12 @@ class _ExportScreenState extends State<ExportScreen> {
     try {
       final totalP = await DatabaseHelper.instance.getTotalProductsCount();
       final totalC = await DatabaseHelper.instance.getTotalCategoriesCount();
+      final shops = await DatabaseHelper.instance.getShops();
       if (mounted) {
         setState(() {
           _totalProducts = totalP;
           _totalCategories = totalC;
+          _totalShops = shops.length;
           _isLoading = false;
         });
       }
@@ -137,15 +141,72 @@ class _ExportScreenState extends State<ExportScreen> {
     }
   }
 
+  Future<void> _exportShopsCsv({bool shareImmediately = false}) async {
+    setState(() => _isExporting = true);
+    try {
+      final file = await ExportService.instance.exportAllShopsOverviewToCsv();
+      setState(() {
+        _lastExportedFile = file;
+        _lastExportedType = 'Shops Directory CSV';
+        _isExporting = false;
+      });
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppColors.textPrimary,
+            behavior: SnackBarBehavior.floating,
+            content: Row(
+              children: [
+                const Icon(Icons.check_circle, color: AppColors.secondary, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Exported Shops Directory to: ${file.path.split('/').last}',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
+
+      if (shareImmediately) {
+        await ExportService.instance.shareFile(file, subject: 'StockPulse Shops Directory (CSV)');
+      }
+    } catch (e) {
+      setState(() => _isExporting = false);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppColors.error,
+            content: Text('Shops export failed: $e'),
+          ),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.white,
       appBar: AppBar(
         title: const Text(
-          'Export Records',
+          'Data Sync & Backup',
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
         ),
+        actions: [
+          IconButton(
+            tooltip: 'Import external products',
+            icon: const Icon(Icons.file_download_outlined, size: 22),
+            onPressed: () => ProductImportDialog.show(
+              context,
+              onImportCompleted: () => _loadStats(),
+            ),
+          ),
+        ],
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator(color: AppColors.primary))
@@ -161,15 +222,15 @@ class _ExportScreenState extends State<ExportScreen> {
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
                         colors: [
-                          AppColors.tagCoralBg.withOpacity(0.6),
+                          AppColors.tagCoralBg.withValues(alpha: 0.6),
                           Colors.white,
-                          AppColors.tagAmberBg.withOpacity(0.4),
+                          AppColors.tagAmberBg.withValues(alpha: 0.4),
                         ],
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                       ),
                       borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: AppColors.primary.withOpacity(0.2)),
+                      border: Border.all(color: AppColors.primary.withValues(alpha: 0.2)),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -242,13 +303,112 @@ class _ExportScreenState extends State<ExportScreen> {
                         Row(
                           children: [
                             Expanded(
-                              child: _buildTelemetryChip('$_totalProducts Products', 'Total Records'),
+                              child: _buildTelemetryChip('$_totalProducts', 'Products'),
                             ),
-                            const SizedBox(width: 10),
+                            const SizedBox(width: 8),
                             Expanded(
-                              child: _buildTelemetryChip('$_totalCategories Categories', 'Classifications'),
+                              child: _buildTelemetryChip('$_totalCategories', 'Categories'),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _buildTelemetryChip('$_totalShops', 'Shops'),
                             ),
                           ],
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 24),
+
+                  const Text(
+                    'IMPORT EXTERNAL PRODUCTS',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textSecondary,
+                      letterSpacing: 0.6,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Import External Products Card
+                  Container(
+                    padding: const EdgeInsets.all(18),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: AppColors.primary.withValues(alpha: 0.3), width: 1.5),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color.fromRGBO(19, 27, 46, 0.02),
+                          blurRadius: 8,
+                          offset: Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              width: 44,
+                              height: 44,
+                              decoration: BoxDecoration(
+                                color: AppColors.tagCoralBg,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: const Icon(Icons.file_download_outlined, color: AppColors.primary, size: 24),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Import External Catalog',
+                                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.tagCoralBg,
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: const Text(
+                                      'CSV / JSON Ingestion',
+                                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppColors.primary),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Bulk import external FMCG products into the master SQLite database from device storage (.csv, .json) or clipboard text with duplicate resolution.',
+                          style: TextStyle(fontSize: 12, color: AppColors.textSecondary, height: 1.4),
+                        ),
+                        const SizedBox(height: 16),
+                        SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.primary,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                            onPressed: () => ProductImportDialog.show(
+                              context,
+                              onImportCompleted: () => _loadStats(),
+                            ),
+                            icon: const Icon(Icons.upload_file_rounded, size: 18),
+                            label: const Text('Open Product Importer', style: TextStyle(fontWeight: FontWeight.w700)),
+                          ),
                         ),
                       ],
                     ),
@@ -297,6 +457,23 @@ class _ExportScreenState extends State<ExportScreen> {
                     onExport: () => _exportJson(shareImmediately: false),
                     onShare: () => _exportJson(shareImmediately: true),
                     buttonColor: AppColors.secondary,
+                  ),
+
+                  const SizedBox(height: 16),
+
+                  // Option 3: Shops Directory & Inventories (.csv)
+                  _buildFormatCard(
+                    icon: Icons.storefront_outlined,
+                    iconBg: AppColors.tagAmberBg,
+                    iconColor: AppColors.tagAmberText,
+                    title: 'Shops Directory (.csv)',
+                    badge: 'Multi-Shop',
+                    badgeBg: AppColors.tagAmberBg,
+                    badgeText: AppColors.tagAmberText,
+                    description: 'Tabular directory of all registered shops, owner contacts, locations, currency, stock counts, and total inventory values.',
+                    onExport: () => _exportShopsCsv(shareImmediately: false),
+                    onShare: () => _exportShopsCsv(shareImmediately: true),
+                    buttonColor: AppColors.tagAmberText,
                   ),
 
                   const SizedBox(height: 24),

@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import '../theme/app_colors.dart';
 
+/// Generic empty state widget. Pass [accentColor] to tint for role context.
 class EmptyStateWidget extends StatelessWidget {
   final IconData icon;
   final String title;
   final String description;
   final String? actionLabel;
   final VoidCallback? onAction;
+  final Color accentColor;
 
   const EmptyStateWidget({
     super.key,
@@ -15,6 +17,7 @@ class EmptyStateWidget extends StatelessWidget {
     required this.description,
     this.actionLabel,
     this.onAction,
+    this.accentColor = AppColors.adminPrimary,
   });
 
   @override
@@ -26,24 +29,21 @@ class EmptyStateWidget extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Container(
-              width: 72,
-              height: 72,
+              width: 76, height: 76,
               decoration: BoxDecoration(
-                color: AppColors.tagCoralBg,
+                color: accentColor.withValues(alpha: 0.1),
                 shape: BoxShape.circle,
-                border: Border.all(color: AppColors.primary.withOpacity(0.2)),
+                border: Border.all(color: accentColor.withValues(alpha: 0.2)),
               ),
-              child: Icon(icon, size: 36, color: AppColors.primary),
+              child: Icon(icon, size: 38, color: accentColor),
             ),
             const SizedBox(height: 20),
             Text(
               title,
               textAlign: TextAlign.center,
               style: const TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textPrimary,
-                letterSpacing: -0.3,
+                fontSize: 17, fontWeight: FontWeight.w700,
+                color: AppColors.textPrimary, letterSpacing: -0.3,
               ),
             ),
             const SizedBox(height: 8),
@@ -51,10 +51,7 @@ class EmptyStateWidget extends StatelessWidget {
               description,
               textAlign: TextAlign.center,
               style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w400,
-                color: AppColors.textSecondary,
-                height: 1.4,
+                fontSize: 13, color: AppColors.textSecondary, height: 1.5,
               ),
             ),
             if (actionLabel != null && onAction != null) ...[
@@ -63,6 +60,11 @@ class EmptyStateWidget extends StatelessWidget {
                 onPressed: onAction,
                 icon: const Icon(Icons.add, size: 18),
                 label: Text(actionLabel!),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: accentColor,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
               ),
             ],
           ],

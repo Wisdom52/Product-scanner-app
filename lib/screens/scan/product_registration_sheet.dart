@@ -336,7 +336,7 @@ class _ProductRegistrationSheetState extends State<ProductRegistrationSheet> {
               // Field 4: Product Category
               _buildFieldLabel('4. Product Category', isRequired: true),
               DropdownButtonFormField<String>(
-                value: _selectedCategory,
+                initialValue: _selectedCategory,
                 items: _standardCategories.map((cat) {
                   return DropdownMenuItem(
                     value: cat,
