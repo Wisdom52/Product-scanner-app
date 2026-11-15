@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import '../../../models/cart_item.dart';
@@ -25,17 +26,35 @@ class ShopPosScreen extends StatefulWidget {
   State<ShopPosScreen> createState() => _ShopPosScreenState();
 }
 
-class _ShopPosScreenState extends State<ShopPosScreen> {
+class _ShopPosScreenState extends State<ShopPosScreen>
+    with SingleTickerProviderStateMixin {
   final List<CartItem> _cart = [];
   final TextEditingController _searchController = TextEditingController();
+  List<ShopItem> _searchResults = [];
+  bool _isSearching = false;
 
   MobileScannerController? _scannerController;
+  late AnimationController _laserAnim;
   bool _isCameraActive = false;
   bool _isProcessingScan = false;
   bool _isCheckingOut = false;
+  bool _isTorchOn = false;
+  String? _lastScannedBanner;
+  Timer? _bannerTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _laserAnim = AnimationController(
+      duration: const Duration(milliseconds: 1400),
+      vsync: this,
+    );
+  }
 
   @override
   void dispose() {
+    _bannerTimer?.cancel();
+    _laserAnim.dispose();
     _searchController.dispose();
     _scannerController?.dispose();
     super.dispose();
@@ -45,15 +64,56 @@ class _ShopPosScreenState extends State<ShopPosScreen> {
     setState(() {
       _isCameraActive = !_isCameraActive;
       if (_isCameraActive) {
+        _isTorchOn = false;
         _scannerController = MobileScannerController(
           detectionSpeed: DetectionSpeed.normal,
           facing: CameraFacing.back,
+          torchEnabled: false,
         );
+        _laserAnim.repeat(reverse: true);
       } else {
+        _laserAnim.stop();
         _scannerController?.dispose();
         _scannerController = null;
+        _isTorchOn = false;
       }
     });
+  }
+
+  void _toggleTorch() {
+    if (_scannerController != null) {
+      _scannerController!.toggleTorch();
+      setState(() => _isTorchOn = !_isTorchOn);
+    }
+  }
+
+  void _flipCamera() {
+    if (_scannerController != null) {
+      _scannerController!.switchCamera();
+    }
+  }
+
+  Future<void> _onSearchChanged(String query) async {
+    final q = query.trim();
+    if (q.isEmpty) {
+      if (mounted) setState(() { _searchResults = []; _isSearching = false; });
+      return;
+    }
+    setState(() => _isSearching = true);
+    try {
+      final results = await DatabaseHelper.instance.getShopInventory(
+        widget.shop.id!,
+        searchQuery: q,
+      );
+      if (mounted) {
+        setState(() {
+          _searchResults = results;
+          _isSearching = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _isSearching = false);
+    }
   }
 
   Future<void> _handleBarcodeScan(String rawBarcode) async {
@@ -70,6 +130,13 @@ class _ShopPosScreenState extends State<ShopPosScreen> {
 
       if (shopItem != null) {
         _addToCart(shopItem);
+        setState(() {
+          _lastScannedBanner = '+1 ${shopItem.productName} • ${widget.shop.currency} ${shopItem.sellingPrice.toStringAsFixed(0)}';
+        });
+        _bannerTimer?.cancel();
+        _bannerTimer = Timer(const Duration(seconds: 3), () {
+          if (mounted) setState(() => _lastScannedBanner = null);
+        });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Added "${shopItem.productName}" to cart'),
@@ -150,6 +217,31 @@ class _ShopPosScreenState extends State<ShopPosScreen> {
     });
   }
 
+  void _removeItem(int index) {
+    if (index >= 0 && index < _cart.length) {
+      final removed = _cart[index];
+      setState(() {
+        _cart.removeAt(index);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Removed "${removed.shopItem.productName}" from cart'),
+          duration: const Duration(seconds: 2),
+          action: SnackBarAction(
+            label: 'Undo',
+            textColor: Colors.white,
+            onPressed: () {
+              setState(() {
+                _cart.insert(index, removed);
+              });
+            },
+          ),
+          backgroundColor: AppColors.slateCharcoal,
+        ),
+      );
+    }
+  }
+
   void _showNotStockedDialog(String barcode, String name) {
     showDialog(
       context: context,
@@ -187,7 +279,7 @@ class _ShopPosScreenState extends State<ShopPosScreen> {
       builder: (ctx) => AlertDialog(
         title: const Row(
           children: [
-            Icon(Icons.warning_amber_rounded, color: AppColors.primary),
+            Icon(Icons.warning_amber_rounded, color: AppColors.amber),
             SizedBox(width: 8),
             Text('Not In Central Catalog'),
           ],
@@ -209,60 +301,304 @@ class _ShopPosScreenState extends State<ShopPosScreen> {
     final inventory = await DatabaseHelper.instance.getShopInventory(widget.shop.id!);
     if (!mounted) return;
 
-    showModalBottomSheet(
+    final searchCtrl = TextEditingController();
+    String searchQuery = '';
+
+    await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        height: MediaQuery.of(context).size.height * 0.75,
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-        ),
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          children: [
-            Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: AppColors.borderDefault,
-                borderRadius: BorderRadius.circular(2),
-              ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final filtered = searchQuery.isEmpty
+              ? inventory
+              : inventory.where((it) {
+                  final q = searchQuery.toLowerCase();
+                  return it.productName.toLowerCase().contains(q) ||
+                      it.brand.toLowerCase().contains(q) ||
+                      it.barcode.toLowerCase().contains(q);
+                }).toList();
+
+          final totalUnits = _cart.fold<int>(0, (s, c) => s + c.quantity);
+          final totalAmount = _cart.fold<double>(0.0, (s, c) => s + c.subtotal);
+          final keyboardSpace = MediaQuery.of(ctx).viewInsets.bottom;
+
+          return Container(
+            height: MediaQuery.of(context).size.height * 0.85,
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
             ),
-            const SizedBox(height: 12),
-            const Text(
-              'Select Product from Shop Stock',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 12),
-            Expanded(
-              child: inventory.isEmpty
-                  ? const Center(child: Text('No products in shop inventory yet.'))
-                  : ListView.separated(
-                      itemCount: inventory.length,
-                      separatorBuilder: (_, __) => const Divider(height: 1),
-                      itemBuilder: (ctx, i) {
-                        final it = inventory[i];
-                        return ListTile(
-                          title: Text(it.productName, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                          subtitle: Text('${it.brand} • ${it.unitSize}  (${it.stockQuantity} in stock)'),
-                          trailing: Text(
-                            '${widget.shop.currency} ${it.sellingPrice.toStringAsFixed(0)}',
-                            style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.secondary, fontSize: 14),
+            child: Column(
+              children: [
+                // Top drag handle & Header
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  child: Column(
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: AppColors.borderDefault,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Shop Stock Catalog',
+                                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+                              ),
+                              Text(
+                                '${filtered.length} of ${inventory.length} items',
+                                style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                              ),
+                            ],
                           ),
-                          onTap: () {
-                            Navigator.pop(ctx);
-                            _addToCart(it);
-                          },
-                        );
-                      },
+                          const Spacer(),
+                          TextButton.icon(
+                            onPressed: () => Navigator.pop(ctx),
+                            icon: const Icon(Icons.check_circle_outline_rounded, size: 18),
+                            label: const Text('Done', style: TextStyle(fontWeight: FontWeight.w700)),
+                            style: TextButton.styleFrom(foregroundColor: AppColors.secondary),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+
+                // Search Bar for Stock
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                  child: TextField(
+                    controller: searchCtrl,
+                    decoration: InputDecoration(
+                      hintText: 'Search by product name, brand, or barcode...',
+                      prefixIcon: const Icon(Icons.search_rounded, size: 20, color: AppColors.secondary),
+                      suffixIcon: searchCtrl.text.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.clear_rounded, size: 18),
+                              onPressed: () {
+                                searchCtrl.clear();
+                                setSheetState(() => searchQuery = '');
+                              },
+                            )
+                          : null,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(color: AppColors.borderDefault),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(color: AppColors.borderDefault),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(color: AppColors.secondary, width: 1.5),
+                      ),
+                      filled: true,
+                      fillColor: AppColors.surfaceContainerLow,
                     ),
+                    onChanged: (val) {
+                      setSheetState(() => searchQuery = val.trim());
+                    },
+                  ),
+                ),
+
+                const Divider(height: 12, color: AppColors.borderDefault),
+
+                // Product List
+                Expanded(
+                  child: filtered.isEmpty
+                      ? Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.search_off_rounded, size: 48, color: AppColors.textMuted),
+                                const SizedBox(height: 8),
+                                Text(
+                                  searchQuery.isEmpty
+                                      ? 'No products in shop inventory yet.'
+                                      : 'No products matching "$searchQuery"',
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(fontSize: 14, color: AppColors.textSecondary),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      : ListView.separated(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                          itemCount: filtered.length,
+                          separatorBuilder: (_, __) => const SizedBox(height: 6),
+                          itemBuilder: (ctx, i) {
+                            final it = filtered[i];
+                            final cartIndex = _cart.indexWhere((c) => c.shopItem.barcode == it.barcode);
+                            final inCartQty = cartIndex != -1 ? _cart[cartIndex].quantity : 0;
+                            final isAdded = inCartQty > 0;
+
+                            return Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                              decoration: BoxDecoration(
+                                color: isAdded ? AppColors.secondary.withValues(alpha: 0.05) : AppColors.surfaceContainerLow,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: isAdded ? AppColors.secondary.withValues(alpha: 0.4) : AppColors.borderDefault,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: InkWell(
+                                      onTap: () {
+                                        _addToCart(it);
+                                        setSheetState(() {});
+                                      },
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            it.productName,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 14,
+                                              color: AppColors.textPrimary,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            '${it.brand} • ${it.unitSize}  •  ${it.stockQuantity} in stock',
+                                            style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            '${widget.shop.currency} ${it.sellingPrice.toStringAsFixed(0)}',
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w800,
+                                              color: AppColors.secondary,
+                                              fontSize: 13,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  if (!isAdded)
+                                    ElevatedButton.icon(
+                                      onPressed: () {
+                                        _addToCart(it);
+                                        setSheetState(() {});
+                                      },
+                                      icon: const Icon(Icons.add_rounded, size: 16),
+                                      label: const Text('Add', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: AppColors.secondary,
+                                        foregroundColor: Colors.white,
+                                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                        minimumSize: const Size(0, 32),
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                        elevation: 0,
+                                      ),
+                                    )
+                                  else
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        IconButton(
+                                          icon: const Icon(Icons.remove_circle_outline, size: 20, color: AppColors.textSecondary),
+                                          padding: const EdgeInsets.all(2),
+                                          constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                                          onPressed: () {
+                                            final idx = _cart.indexWhere((c) => c.shopItem.barcode == it.barcode);
+                                            if (idx != -1) {
+                                              _updateQuantity(idx, -1);
+                                              setSheetState(() {});
+                                            }
+                                          },
+                                        ),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: AppColors.secondary.withValues(alpha: 0.12),
+                                            borderRadius: BorderRadius.circular(6),
+                                          ),
+                                          child: Text(
+                                            '$inCartQty',
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w800,
+                                              fontSize: 13,
+                                              color: AppColors.secondary,
+                                            ),
+                                          ),
+                                        ),
+                                        IconButton(
+                                          icon: const Icon(Icons.add_circle, size: 20, color: AppColors.secondary),
+                                          padding: const EdgeInsets.all(2),
+                                          constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                                          onPressed: () {
+                                            final idx = _cart.indexWhere((c) => c.shopItem.barcode == it.barcode);
+                                            if (idx != -1) {
+                                              _updateQuantity(idx, 1);
+                                              setSheetState(() {});
+                                            }
+                                          },
+                                        ),
+                                      ],
+                                    ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                ),
+
+                // Persistent Bottom Done Dock
+                Container(
+                  padding: EdgeInsets.fromLTRB(16, 10, 16, 12 + keyboardSpace),
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    border: Border(top: BorderSide(color: AppColors.borderDefault)),
+                  ),
+                  child: SafeArea(
+                    top: false,
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.secondary,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        child: Text(
+                          totalUnits == 0
+                              ? 'Done (Cart is empty)'
+                              : 'Done • $totalUnits item${totalUnits == 1 ? '' : 's'} in cart (${widget.shop.currency} ${totalAmount.toStringAsFixed(0)})',
+                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ],
-        ),
+          );
+        },
       ),
     );
+
+    searchCtrl.dispose();
   }
 
   void _showCheckoutSheet() {
@@ -483,7 +819,7 @@ class _ShopPosScreenState extends State<ShopPosScreen> {
                                 await _completeSale(totalAmount, totalCost, paymentMethod, cashTendered, change);
                               },
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primary,
+                          backgroundColor: AppColors.secondary,
                           foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(vertical: 14),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -596,11 +932,11 @@ class _ShopPosScreenState extends State<ShopPosScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Cashier / POS Register',
+              'Cashier',
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
             ),
             Text(
-              '${widget.shop.name} • ${widget.shop.currency}',
+              widget.shop.name,
               style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
             ),
           ],
@@ -627,269 +963,683 @@ class _ShopPosScreenState extends State<ShopPosScreen> {
             ),
         ],
       ),
-      body: Column(
+      body: Stack(
         children: [
-          // Camera Viewfinder if open
-          if (_isCameraActive) ...[
-            Container(
-              height: 180,
-              color: Colors.black,
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  MobileScanner(
-                    controller: _scannerController,
-                    onDetect: (capture) {
-                      final barcodes = capture.barcodes;
-                      for (final b in barcodes) {
-                        if (b.rawValue != null) {
-                          _handleBarcodeScan(b.rawValue!);
-                          break;
-                        }
-                      }
-                    },
-                  ),
-                  Container(
-                    width: 220,
-                    height: 90,
-                    decoration: BoxDecoration(
-                      border: Border.all(color: AppColors.secondary, width: 2),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                  ),
-                  Positioned(
-                    bottom: 8,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: Colors.black54,
+          // Base Column: Search Bar (when camera inactive), Cart List, Checkout Bar
+          Column(
+            children: [
+              if (!_isCameraActive)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  child: TextField(
+                    controller: _searchController,
+                    keyboardType: TextInputType.text,
+                    textInputAction: TextInputAction.search,
+                    decoration: InputDecoration(
+                      hintText: 'Search product by name to add to cart...',
+                      prefixIcon: const Icon(Icons.search_rounded, size: 20, color: AppColors.secondary),
+                      suffixIcon: _searchController.text.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.clear_rounded, size: 18),
+                              onPressed: () {
+                                _searchController.clear();
+                                _onSearchChanged('');
+                              },
+                            )
+                          : null,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: AppColors.borderDefault),
                       ),
-                      child: Text(
-                        _isProcessingScan ? 'Processing...' : 'Align barcode within box',
-                        style: const TextStyle(color: Colors.white, fontSize: 11),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: AppColors.borderDefault),
                       ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: AppColors.secondary, width: 1.5),
+                      ),
+                      filled: true,
+                      fillColor: Colors.white,
                     ),
+                    onChanged: _onSearchChanged,
+                  ),
+                )
+              else
+                // Height reserved for scanner popup so it doesn't cover any cart items
+                const SizedBox(height: 200),
+
+              const Divider(height: 1, color: AppColors.borderDefault),
+
+              // Either Search Results List or Cart List
+              Expanded(
+                child: _searchController.text.trim().isNotEmpty
+                    ? _buildSearchResults()
+                    : _buildCartList(),
+              ),
+
+              // Bottom Checkout Bar
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  border: Border(top: BorderSide(color: AppColors.borderDefault)),
+                ),
+                child: SafeArea(
+                  child: Row(
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'Total ($totalUnits items)',
+                            style: const TextStyle(fontSize: 11, color: AppColors.textMuted, fontWeight: FontWeight.w600),
+                          ),
+                          Text(
+                            '${widget.shop.currency} ${subtotal.toStringAsFixed(2)}',
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w900,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const Spacer(),
+                      ElevatedButton.icon(
+                        onPressed: _cart.isEmpty ? null : _showCheckoutSheet,
+                        icon: const Icon(Icons.payments_outlined, size: 18),
+                        label: const Text('Checkout', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.secondary,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          // Persistent Scanner Pop-Up Overlay (Top Section)
+          if (_isCameraActive)
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: 200,
+              child: _buildPersistentScannerPopup(),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _scannerCorner(Alignment alignment) {
+    const double size = 16.0;
+    const double thickness = 3.0;
+    const Color color = AppColors.mintAccent;
+
+    Border border;
+    if (alignment == Alignment.topLeft) {
+      border = const Border(
+        top: BorderSide(color: color, width: thickness),
+        left: BorderSide(color: color, width: thickness),
+      );
+    } else if (alignment == Alignment.topRight) {
+      border = const Border(
+        top: BorderSide(color: color, width: thickness),
+        right: BorderSide(color: color, width: thickness),
+      );
+    } else if (alignment == Alignment.bottomLeft) {
+      border = const Border(
+        bottom: BorderSide(color: color, width: thickness),
+        left: BorderSide(color: color, width: thickness),
+      );
+    } else {
+      border = const Border(
+        bottom: BorderSide(color: color, width: thickness),
+        right: BorderSide(color: color, width: thickness),
+      );
+    }
+
+    return Align(
+      alignment: alignment,
+      child: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(border: border),
+      ),
+    );
+  }
+
+  Widget _buildPersistentScannerPopup() {
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.slateCharcoal,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.35),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(16)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          // Live Camera Stream
+          if (_scannerController != null)
+            MobileScanner(
+              controller: _scannerController,
+              onDetect: (capture) {
+                final barcodes = capture.barcodes;
+                for (final b in barcodes) {
+                  if (b.rawValue != null) {
+                    _handleBarcodeScan(b.rawValue!);
+                    break;
+                  }
+                }
+              },
+            ),
+
+          // Vignette overlay
+          Container(
+            color: Colors.black.withValues(alpha: 0.25),
+          ),
+
+          // Viewfinder Reticle with corner accents & laser line
+          Center(
+            child: SizedBox(
+              width: 220,
+              height: 90,
+              child: Stack(
+                children: [
+                  _scannerCorner(Alignment.topLeft),
+                  _scannerCorner(Alignment.topRight),
+                  _scannerCorner(Alignment.bottomLeft),
+                  _scannerCorner(Alignment.bottomRight),
+
+                  // Animated glowing laser scan line
+                  AnimatedBuilder(
+                    animation: _laserAnim,
+                    builder: (ctx, child) {
+                      return Positioned(
+                        top: _laserAnim.value * 86,
+                        left: 2,
+                        right: 2,
+                        child: Container(
+                          height: 2,
+                          decoration: BoxDecoration(
+                            color: AppColors.mintAccent,
+                            boxShadow: [
+                              BoxShadow(
+                                color: AppColors.mintAccent.withValues(alpha: 0.85),
+                                blurRadius: 6,
+                                spreadRadius: 1,
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ],
               ),
             ),
-          ],
+          ),
 
-          // Search / Manual Barcode Input Bar
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          // Top Viewfinder Controls
+          Positioned(
+            top: 8,
+            left: 12,
+            right: 12,
             child: Row(
               children: [
-                Expanded(
-                  child: TextField(
-                    controller: _searchController,
-                    keyboardType: TextInputType.number,
-                    decoration: InputDecoration(
-                      hintText: 'Enter barcode to add to cart...',
-                      prefixIcon: const Icon(Icons.qr_code_scanner, size: 20),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                    ),
-                    onSubmitted: (v) {
-                      if (v.trim().isNotEmpty) {
-                        _handleBarcodeScan(v);
-                        _searchController.clear();
-                      }
-                    },
+                const Spacer(),
+                // Flashlight toggle
+                IconButton(
+                  tooltip: _isTorchOn ? 'Turn Flash Off' : 'Turn Flash On',
+                  icon: Icon(
+                    _isTorchOn ? Icons.flashlight_on_rounded : Icons.flashlight_off_rounded,
+                    color: _isTorchOn ? AppColors.amber : Colors.white,
+                    size: 20,
                   ),
+                  padding: const EdgeInsets.all(6),
+                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  onPressed: _toggleTorch,
                 ),
-                const SizedBox(width: 8),
+                // Camera flip
+                IconButton(
+                  tooltip: 'Flip Camera',
+                  icon: const Icon(Icons.flip_camera_ios_rounded, color: Colors.white, size: 20),
+                  padding: const EdgeInsets.all(6),
+                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  onPressed: _flipCamera,
+                ),
+                const SizedBox(width: 4),
+                // Done button (dismiss persistent scanner)
                 ElevatedButton(
-                  onPressed: () {
-                    if (_searchController.text.trim().isNotEmpty) {
-                      _handleBarcodeScan(_searchController.text);
-                      _searchController.clear();
-                    }
-                  },
+                  onPressed: _toggleCamera,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.secondary,
                     foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                    minimumSize: const Size(0, 30),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
-                  child: const Text('Add', style: TextStyle(fontWeight: FontWeight.w700)),
+                  child: const Text('Done', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                 ),
               ],
             ),
           ),
 
-          const Divider(height: 1, color: AppColors.borderDefault),
-
-          // Cart List
-          Expanded(
-            child: _cart.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
+          // Bottom Detection Feedback Banner (Visual cue)
+          Positioned(
+            bottom: 8,
+            left: 12,
+            right: 12,
+            child: _lastScannedBanner != null
+                ? Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: AppColors.emeraldPrimary.withValues(alpha: 0.92),
+                      borderRadius: BorderRadius.circular(10),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.3),
+                          blurRadius: 4,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: Row(
                       children: [
-                        Container(
-                          width: 64,
-                          height: 64,
-                          decoration: const BoxDecoration(
-                            color: AppColors.tagVioletBg,
-                            shape: BoxShape.circle,
+                        const Icon(Icons.check_circle_rounded, color: AppColors.onPrimaryContainer, size: 16),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            _lastScannedBanner!,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
-                          child: const Icon(Icons.shopping_cart_outlined, size: 32, color: AppColors.secondary),
                         ),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'Cashier Cart is Empty',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
-                        ),
-                        const SizedBox(height: 4),
-                        const Text(
-                          'Scan barcodes or select products from stock to begin checkout',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
-                        ),
-                        const SizedBox(height: 16),
-                        OutlinedButton.icon(
-                          onPressed: _openProductPicker,
-                          icon: const Icon(Icons.playlist_add),
-                          label: const Text('Browse Stock'),
-                          style: OutlinedButton.styleFrom(
-                            side: const BorderSide(color: AppColors.secondary),
-                            foregroundColor: AppColors.secondary,
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.2),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: const Text(
+                            'BEEP',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 9,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 0.5,
+                            ),
                           ),
                         ),
                       ],
                     ),
                   )
-                : ListView.separated(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    itemCount: _cart.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 8),
-                    itemBuilder: (ctx, i) {
-                      final c = _cart[i];
-                      return Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: AppColors.surfaceContainerLow,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: AppColors.borderDefault),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    c.shopItem.productName,
-                                    style: const TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                      color: AppColors.textPrimary,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '${c.shopItem.brand} • ${c.shopItem.unitSize}',
-                                    style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    '${widget.shop.currency} ${c.shopItem.sellingPrice.toStringAsFixed(0)} each',
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: AppColors.secondary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-
-                            // Quantity Steppers
-                            Row(
-                              children: [
-                                IconButton(
-                                  icon: const Icon(Icons.remove_circle_outline, size: 20, color: AppColors.textSecondary),
-                                  onPressed: () => _updateQuantity(i, -1),
-                                ),
-                                Text(
-                                  '${c.quantity}',
-                                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
-                                ),
-                                IconButton(
-                                  icon: const Icon(Icons.add_circle_outline, size: 20, color: AppColors.secondary),
-                                  onPressed: () => _updateQuantity(i, 1),
-                                ),
-                              ],
-                            ),
-
-                            // Subtotal
-                            SizedBox(
-                              width: 70,
-                              child: Text(
-                                '${widget.shop.currency} ${c.subtotal.toStringAsFixed(0)}',
-                                textAlign: TextAlign.right,
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w800,
-                                  color: AppColors.textPrimary,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
+                : Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.55),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      _isProcessingScan ? 'Processing barcode...' : 'Align barcode within frame',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w500),
+                    ),
                   ),
           ),
+        ],
+      ),
+    );
+  }
 
-          // Bottom Checkout Bar
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            decoration: const BoxDecoration(
+  Widget _buildSearchResults() {
+    if (_isSearching) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: CircularProgressIndicator(color: AppColors.secondary),
+        ),
+      );
+    }
+
+    if (_searchResults.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.search_off_rounded, size: 48, color: AppColors.textMuted),
+              const SizedBox(height: 12),
+              Text(
+                'No products matching "${_searchController.text.trim()}"',
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Try searching by product name, brand or category',
+                style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      itemCount: _searchResults.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      itemBuilder: (ctx, i) {
+        final it = _searchResults[i];
+        return InkWell(
+          onTap: () {
+            _addToCart(it);
+            _searchController.clear();
+            _onSearchChanged('');
+            FocusScope.of(context).unfocus();
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('Added "${it.productName}" to cart!'),
+                duration: const Duration(seconds: 1),
+                backgroundColor: AppColors.secondary,
+              ),
+            );
+          },
+          borderRadius: BorderRadius.circular(12),
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
               color: Colors.white,
-              border: Border(top: BorderSide(color: AppColors.borderDefault)),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppColors.borderDefault),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.03),
+                  blurRadius: 4,
+                  offset: const Offset(0, 1),
+                ),
+              ],
             ),
-            child: SafeArea(
-              child: Row(
-                children: [
-                  Column(
+            child: Row(
+              children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEFF4FF),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(Icons.inventory_2_rounded, color: AppColors.secondary, size: 20),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        'Total ($totalUnits items)',
-                        style: const TextStyle(fontSize: 11, color: AppColors.textMuted, fontWeight: FontWeight.w600),
-                      ),
-                      Text(
-                        '${widget.shop.currency} ${subtotal.toStringAsFixed(2)}',
+                        it.productName,
                         style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w900,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
                           color: AppColors.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${it.brand} • ${it.unitSize}  (${it.stockQuantity} in stock)',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                          color: it.stockQuantity <= 0 ? AppColors.error : AppColors.textSecondary,
                         ),
                       ),
                     ],
                   ),
-                  const Spacer(),
-                  ElevatedButton.icon(
-                    onPressed: _cart.isEmpty ? null : _showCheckoutSheet,
-                    icon: const Icon(Icons.payments_outlined, size: 18),
-                    label: const Text('Checkout', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.secondary,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      '${widget.shop.currency} ${it.sellingPrice.toStringAsFixed(0)}',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w900,
+                        color: AppColors.secondary,
+                      ),
                     ),
-                  ),
-                ],
-              ),
+                    const SizedBox(height: 4),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: AppColors.secondary,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.add_rounded, size: 12, color: Colors.white),
+                          SizedBox(width: 2),
+                          Text(
+                            'Add',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
-        ],
-      ),
+        );
+      },
+    );
+  }
+
+  Widget _buildCartList() {
+    if (_cart.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              width: 64,
+              height: 64,
+              decoration: const BoxDecoration(
+                color: Color(0xFFEFF4FF),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.shopping_cart_outlined, size: 32, color: AppColors.secondary),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Cashier Cart is Empty',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Scan barcodes or search products by name to begin checkout',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+            ),
+            const SizedBox(height: 16),
+            OutlinedButton.icon(
+              onPressed: _openProductPicker,
+              icon: const Icon(Icons.playlist_add),
+              label: const Text('Browse Stock'),
+              style: OutlinedButton.styleFrom(
+                side: const BorderSide(color: AppColors.secondary),
+                foregroundColor: AppColors.secondary,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      itemCount: _cart.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      itemBuilder: (ctx, i) {
+        final c = _cart[i];
+        return Dismissible(
+          key: ValueKey('cart_item_${c.shopItem.barcode}_$i'),
+          direction: DismissDirection.endToStart,
+          background: Container(
+            alignment: Alignment.centerRight,
+            padding: const EdgeInsets.only(right: 16),
+            decoration: BoxDecoration(
+              color: AppColors.error,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                Icon(Icons.delete_outline_rounded, color: Colors.white, size: 22),
+                SizedBox(width: 4),
+                Text(
+                  'Delete',
+                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13),
+                ),
+              ],
+            ),
+          ),
+          onDismissed: (_) => _removeItem(i),
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppColors.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppColors.borderDefault),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        c.shopItem.productName,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${c.shopItem.brand} • ${c.shopItem.unitSize}',
+                        style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${widget.shop.currency} ${c.shopItem.sellingPrice.toStringAsFixed(0)} each',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.secondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                // Quantity Steppers
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.remove_circle_outline, size: 20, color: AppColors.textSecondary),
+                      padding: const EdgeInsets.all(2),
+                      constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                      onPressed: () => _updateQuantity(i, -1),
+                    ),
+                    SizedBox(
+                      width: 22,
+                      child: Text(
+                        '${c.quantity}',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.add_circle_outline, size: 20, color: AppColors.secondary),
+                      padding: const EdgeInsets.all(2),
+                      constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                      onPressed: () => _updateQuantity(i, 1),
+                    ),
+                  ],
+                ),
+
+                const SizedBox(width: 6),
+
+                // Subtotal
+                SizedBox(
+                  width: 62,
+                  child: Text(
+                    '${widget.shop.currency} ${c.subtotal.toStringAsFixed(0)}',
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                ),
+
+                const SizedBox(width: 8),
+
+                // Individual Item Delete Button
+                InkWell(
+                  onTap: () => _removeItem(i),
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: AppColors.tagRedBg,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Icon(
+                      Icons.delete_outline_rounded,
+                      size: 18,
+                      color: AppColors.error,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

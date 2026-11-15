@@ -2,23 +2,23 @@ import 'package:flutter/material.dart';
 import '../../../models/product.dart';
 import '../../../models/shop.dart';
 import '../../../models/shop_item.dart';
-import '../../../services/app_mode_service.dart';
 import '../../../services/database_helper.dart';
 import '../../../theme/app_colors.dart';
 import '../../../widgets/barcode_strip.dart';
+import '../../scan/product_registration_sheet.dart';
 
-/// Modal bottom sheet for shop owners to look up barcodes and add/restock items.
-/// Strictly enforces the rule: Product details are referenced from SQLite;
-/// shop owners DO NOT fill in product details (name, brand, category, unit size).
+/// Modal bottom sheet for shop owners to set retail prices and stock quantity
+/// for an item that has been scanned via the barcode scanner.
+/// Product details (name, brand, category, unit size) are strictly referenced from SQLite.
 class ShopAddStockSheet extends StatefulWidget {
   final Shop shop;
-  final String initialBarcode;
+  final String barcode;
   final VoidCallback? onInventoryChanged;
 
   const ShopAddStockSheet({
     super.key,
     required this.shop,
-    required this.initialBarcode,
+    required this.barcode,
     this.onInventoryChanged,
   });
 
@@ -34,7 +34,7 @@ class ShopAddStockSheet extends StatefulWidget {
       backgroundColor: Colors.transparent,
       builder: (ctx) => ShopAddStockSheet(
         shop: shop,
-        initialBarcode: barcode,
+        barcode: barcode,
         onInventoryChanged: onInventoryChanged,
       ),
     );
@@ -46,7 +46,6 @@ class ShopAddStockSheet extends StatefulWidget {
 
 class _ShopAddStockSheetState extends State<ShopAddStockSheet> {
   final _formKey = GlobalKey<FormState>();
-  late TextEditingController _barcodeController;
   final _sellingPriceController = TextEditingController();
   final _costPriceController = TextEditingController();
   final _stockQuantityController = TextEditingController(text: '10');
@@ -61,13 +60,11 @@ class _ShopAddStockSheetState extends State<ShopAddStockSheet> {
   @override
   void initState() {
     super.initState();
-    _barcodeController = TextEditingController(text: widget.initialBarcode);
-    _lookupBarcode(widget.initialBarcode);
+    _loadProduct(widget.barcode);
   }
 
   @override
   void dispose() {
-    _barcodeController.dispose();
     _sellingPriceController.dispose();
     _costPriceController.dispose();
     _stockQuantityController.dispose();
@@ -76,7 +73,7 @@ class _ShopAddStockSheetState extends State<ShopAddStockSheet> {
     super.dispose();
   }
 
-  Future<void> _lookupBarcode(String barcode) async {
+  Future<void> _loadProduct(String barcode) async {
     setState(() {
       _isLoading = true;
       _masterProduct = null;
@@ -99,10 +96,17 @@ class _ShopAddStockSheetState extends State<ShopAddStockSheet> {
         shopItem = await DatabaseHelper.instance.getShopItemByBarcode(widget.shop.id!, trimmed);
         if (shopItem != null) {
           _sellingPriceController.text = shopItem.sellingPrice.toStringAsFixed(0);
-          _costPriceController.text = shopItem.costPrice > 0 ? shopItem.costPrice.toStringAsFixed(0) : '';
+          _costPriceController.text =
+              shopItem.costPrice > 0 ? shopItem.costPrice.toStringAsFixed(0) : '';
           _stockQuantityController.text = shopItem.stockQuantity.toString();
           _thresholdController.text = shopItem.lowStockThreshold.toString();
           _shelfLocationController.text = shopItem.shelfLocation;
+        } else {
+          _sellingPriceController.text = '';
+          _costPriceController.text = '';
+          _stockQuantityController.text = '10';
+          _thresholdController.text = '5';
+          _shelfLocationController.text = '';
         }
       }
 
@@ -113,31 +117,19 @@ class _ShopAddStockSheetState extends State<ShopAddStockSheet> {
           _isLoading = false;
         });
       }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-        });
-      }
+    } catch (_) {
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
   Future<void> _saveShopInventory() async {
-    if (_masterProduct == null) return;
-    if (!_formKey.currentState!.validate()) return;
+    if (!_formKey.currentState!.validate() || _masterProduct == null) return;
 
     final sellingPrice = double.tryParse(_sellingPriceController.text.trim()) ?? 0.0;
     final costPrice = double.tryParse(_costPriceController.text.trim()) ?? 0.0;
     final stockQty = int.tryParse(_stockQuantityController.text.trim()) ?? 0;
     final threshold = int.tryParse(_thresholdController.text.trim()) ?? 5;
     final shelf = _shelfLocationController.text.trim();
-
-    if (sellingPrice <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a valid selling price')),
-      );
-      return;
-    }
 
     setState(() => _isSaving = true);
 
@@ -154,19 +146,18 @@ class _ShopAddStockSheetState extends State<ShopAddStockSheet> {
 
       widget.onInventoryChanged?.call();
 
-      if (mounted) {
-        Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _existingShopItem != null
-                  ? 'Updated "${_masterProduct!.name}" in your shop!'
-                  : 'Added "${_masterProduct!.name}" to your shop inventory!',
-            ),
-            backgroundColor: AppColors.tagGreenText,
+      if (!mounted) return;
+      Navigator.pop(context);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _existingShopItem != null
+                ? 'Updated "${_masterProduct!.name}" stock & price!'
+                : 'Added "${_masterProduct!.name}" to shop inventory!',
           ),
-        );
-      }
+          backgroundColor: AppColors.emeraldPrimary,
+        ),
+      );
     } catch (e) {
       if (mounted) {
         setState(() => _isSaving = false);
@@ -200,6 +191,7 @@ class _ShopAddStockSheetState extends State<ShopAddStockSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              // Drag handle
               Center(
                 child: Container(
                   width: 40,
@@ -222,25 +214,25 @@ class _ShopAddStockSheetState extends State<ShopAddStockSheet> {
                         width: 36,
                         height: 36,
                         decoration: BoxDecoration(
-                          color: AppColors.tagVioletBg,
+                          color: const Color(0xFFEFF4FF),
                           borderRadius: BorderRadius.circular(10),
                         ),
-                        child: const Icon(Icons.qr_code_scanner, color: AppColors.secondary, size: 20),
+                        child: const Icon(Icons.inventory_2_rounded, color: AppColors.emeraldPrimary, size: 20),
                       ),
                       const SizedBox(width: 10),
-                      const Column(
+                      Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Shop Inventory Lookup',
-                            style: TextStyle(
+                            _existingShopItem != null ? 'Restock Item' : 'Stock Product',
+                            style: const TextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.w800,
                               color: AppColors.textPrimary,
                             ),
                           ),
-                          Text(
-                            'Referenced from central SQLite database',
+                          const Text(
+                            'Referenced from SQLite database',
                             style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
                           ),
                         ],
@@ -255,134 +247,82 @@ class _ShopAddStockSheetState extends State<ShopAddStockSheet> {
               ),
               const SizedBox(height: 16),
 
-              // Barcode Input / Search Bar
-              Row(
-                children: [
-                  Expanded(
-                    child: TextFormField(
-                      controller: _barcodeController,
-                      keyboardType: TextInputType.number,
-                      decoration: InputDecoration(
-                        hintText: 'Enter or scan barcode...',
-                        prefixIcon: const Icon(Icons.dialpad, size: 20),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                      ),
-                      onFieldSubmitted: (v) => _lookupBarcode(v),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  ElevatedButton(
-                    onPressed: () => _lookupBarcode(_barcodeController.text),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.secondary,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                    ),
-                    child: const Text('Find', style: TextStyle(fontWeight: FontWeight.w700)),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-
               if (_isLoading) ...[
                 const Center(
                   child: Padding(
                     padding: EdgeInsets.symmetric(vertical: 30),
-                    child: CircularProgressIndicator(),
+                    child: CircularProgressIndicator(color: AppColors.emeraldPrimary),
                   ),
                 ),
               ] else if (_masterProduct == null) ...[
-                // CASE 1: PRODUCT NOT FOUND IN CENTRAL DATABASE
+                // PRODUCT NOT FOUND IN SQLITE
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: AppColors.tagCoralBg,
+                    color: const Color(0xFFEFF4FF),
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppColors.primary.withValues(alpha: 0.3)),
+                    border: Border.all(color: AppColors.borderDefault),
                   ),
                   child: Column(
                     children: [
-                      const Icon(Icons.warning_amber_rounded, color: AppColors.primary, size: 40),
+                      const Icon(Icons.info_outline_rounded, color: AppColors.emeraldPrimary, size: 38),
                       const SizedBox(height: 10),
                       const Text(
-                        'Product Not Found in Central Catalog',
+                        'Product Not Found in Database',
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w800,
-                          color: AppColors.primaryDark,
+                          color: AppColors.textPrimary,
                         ),
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        'Barcode "${_barcodeController.text}" is not registered in the central SQLite product database.',
+                        'Barcode "${widget.barcode}" is not yet registered in the SQLite product catalog.',
                         textAlign: TextAlign.center,
-                        style: const TextStyle(fontSize: 12, color: AppColors.textPrimary),
-                      ),
-                      const SizedBox(height: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: const Row(
-                          children: [
-                            Icon(Icons.lock_outline, size: 16, color: AppColors.textMuted),
-                            SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                'Shop owners cannot create master product details. Only an Administrator can add items to the central catalog.',
-                                style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
-                              ),
-                            ),
-                          ],
-                        ),
+                        style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
                       ),
                       const SizedBox(height: 16),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton(
-                              onPressed: () {
-                                _barcodeController.clear();
-                                setState(() => _masterProduct = null);
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton.icon(
+                          onPressed: () async {
+                            Navigator.pop(context);
+                            await ProductRegistrationSheet.show(
+                              context,
+                              barcode: widget.barcode,
+                              onProductSaved: () async {
+                                widget.onInventoryChanged?.call();
+                                if (context.mounted) {
+                                  await ShopAddStockSheet.show(
+                                    context,
+                                    shop: widget.shop,
+                                    barcode: widget.barcode,
+                                    onInventoryChanged: widget.onInventoryChanged,
+                                  );
+                                }
                               },
-                              style: OutlinedButton.styleFrom(
-                                side: const BorderSide(color: AppColors.primary),
-                                foregroundColor: AppColors.primary,
-                              ),
-                              child: const Text('Try Another Barcode'),
-                            ),
+                            );
+                          },
+                          icon: const Icon(Icons.add_rounded),
+                          label: const Text('Register Product to Database', style: TextStyle(fontWeight: FontWeight.w700)),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.emeraldPrimary,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                           ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: ElevatedButton(
-                              onPressed: () {
-                                Navigator.pop(context);
-                                AppModeService.instance.switchToAdmin();
-                              },
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: AppColors.primary,
-                                foregroundColor: Colors.white,
-                              ),
-                              child: const Text('Switch to Admin', style: TextStyle(fontWeight: FontWeight.w700)),
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                     ],
                   ),
                 ),
               ] else ...[
-                // CASE 2: MATCHED IN CENTRAL DATABASE
-                // Master Product Details (LOCKED / READ-ONLY)
+                // PRODUCT MATCHED IN SQLITE
                 Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: AppColors.surfaceContainerLow,
+                    color: const Color(0xFFF8FAFC),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: AppColors.borderDefault),
                   ),
@@ -394,19 +334,19 @@ class _ShopAddStockSheetState extends State<ShopAddStockSheet> {
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                             decoration: BoxDecoration(
-                              color: AppColors.tagGreenBg,
+                              color: const Color(0xFFEFF4FF),
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: const Row(
                               children: [
-                                Icon(Icons.check_circle_rounded, size: 14, color: AppColors.tagGreenText),
+                                Icon(Icons.check_circle_rounded, size: 14, color: Color(0xFF007952)),
                                 SizedBox(width: 4),
                                 Text(
-                                  'CENTRAL CATALOG MATCH (LOCKED)',
+                                  'DATABASE MATCH',
                                   style: TextStyle(
                                     fontSize: 10,
                                     fontWeight: FontWeight.w800,
-                                    color: AppColors.tagGreenText,
+                                    color: Color(0xFF007952),
                                   ),
                                 ),
                               ],
@@ -445,7 +385,7 @@ class _ShopAddStockSheetState extends State<ShopAddStockSheet> {
                             style: const TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
-                              color: AppColors.secondary,
+                              color: AppColors.emeraldPrimary,
                             ),
                           ),
                         ],
@@ -457,7 +397,7 @@ class _ShopAddStockSheetState extends State<ShopAddStockSheet> {
                 ),
                 const SizedBox(height: 16),
 
-                // Shop Owner Retail Inputs
+                // Retail Inputs Form
                 Form(
                   key: _formKey,
                   child: Column(
@@ -466,12 +406,12 @@ class _ShopAddStockSheetState extends State<ShopAddStockSheet> {
                       Row(
                         children: [
                           const Text(
-                            'YOUR SHOP PRICING & STOCK',
+                            'SHOP PRICING & STOCK',
                             style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w800,
                               letterSpacing: 0.5,
-                              color: AppColors.secondary,
+                              color: AppColors.emeraldPrimary,
                             ),
                           ),
                           const Spacer(),
@@ -479,7 +419,7 @@ class _ShopAddStockSheetState extends State<ShopAddStockSheet> {
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                               decoration: BoxDecoration(
-                                color: AppColors.tagAmberBg,
+                                color: const Color(0xFFFEF3C7),
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: Text(
@@ -487,7 +427,7 @@ class _ShopAddStockSheetState extends State<ShopAddStockSheet> {
                                 style: const TextStyle(
                                   fontSize: 10,
                                   fontWeight: FontWeight.w700,
-                                  color: AppColors.tagAmberText,
+                                  color: Color(0xFFB45309),
                                 ),
                               ),
                             ),
@@ -548,7 +488,7 @@ class _ShopAddStockSheetState extends State<ShopAddStockSheet> {
                       ),
                       const SizedBox(height: 14),
 
-                      // Stock Quantity & Quick Restock
+                      // Stock Quantity & Low Stock Alert
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -606,7 +546,7 @@ class _ShopAddStockSheetState extends State<ShopAddStockSheet> {
                                   child: Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                     decoration: BoxDecoration(
-                                      color: AppColors.tagVioletBg,
+                                      color: const Color(0xFFEFF4FF),
                                       borderRadius: BorderRadius.circular(6),
                                     ),
                                     child: Text(
@@ -614,7 +554,7 @@ class _ShopAddStockSheetState extends State<ShopAddStockSheet> {
                                       style: const TextStyle(
                                         fontSize: 11,
                                         fontWeight: FontWeight.w700,
-                                        color: AppColors.secondary,
+                                        color: AppColors.emeraldPrimary,
                                       ),
                                     ),
                                   ),
@@ -653,11 +593,11 @@ class _ShopAddStockSheetState extends State<ShopAddStockSheet> {
                           label: Text(
                             _existingShopItem != null
                                 ? 'Update Stock & Price'
-                                : 'Save to My Shop Inventory',
+                                : 'Save to Shop Inventory',
                             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
                           ),
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.secondary,
+                            backgroundColor: AppColors.emeraldPrimary,
                             foregroundColor: Colors.white,
                             padding: const EdgeInsets.symmetric(vertical: 14),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),

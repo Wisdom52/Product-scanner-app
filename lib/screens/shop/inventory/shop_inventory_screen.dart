@@ -7,15 +7,20 @@ import '../../../theme/app_colors.dart';
 import '../../../widgets/barcode_strip.dart';
 import '../../../widgets/category_pill.dart';
 import '../../../widgets/empty_state.dart';
-import 'shop_add_stock_sheet.dart';
+import '../scanner/shop_barcode_scanner_modal.dart';
 
 /// Shop Inventory Management screen for shop owners.
 /// Displays products stocked in this shop, real-time stock levels,
 /// price adjustments, quick restocking, and CSV export.
 class ShopInventoryScreen extends StatefulWidget {
   final Shop shop;
+  final bool showAppBar;
 
-  const ShopInventoryScreen({super.key, required this.shop});
+  const ShopInventoryScreen({
+    super.key,
+    required this.shop,
+    this.showAppBar = true,
+  });
 
   @override
   State<ShopInventoryScreen> createState() => ShopInventoryScreenState();
@@ -131,6 +136,207 @@ class ShopInventoryScreenState extends State<ShopInventoryScreen> {
     }
   }
 
+  Future<void> _editRestockQuantity(ShopItem item) async {
+    final qtyController = TextEditingController();
+    bool isSetTotal = false;
+
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            final entered = int.tryParse(qtyController.text.trim()) ?? 0;
+            final projectedStock = isSetTotal ? entered : (item.stockQuantity + entered);
+
+            return AlertDialog(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              title: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: AppColors.secondary.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Icon(Icons.add_box_outlined, color: AppColors.secondary, size: 20),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Restock Quantity',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                        ),
+                        Text(
+                          item.productName,
+                          style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppColors.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: AppColors.borderDefault),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text('Current Stock:', style: TextStyle(fontSize: 13, color: AppColors.textSecondary)),
+                          Text(
+                            '${item.stockQuantity} units',
+                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Mode switcher
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ChoiceChip(
+                            label: const Center(child: Text('+ Add Restock')),
+                            selected: !isSetTotal,
+                            selectedColor: AppColors.secondary,
+                            labelStyle: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: !isSetTotal ? Colors.white : AppColors.textSecondary,
+                            ),
+                            onSelected: (val) {
+                              if (val) setDialogState(() => isSetTotal = false);
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: ChoiceChip(
+                            label: const Center(child: Text('Set Total Stock')),
+                            selected: isSetTotal,
+                            selectedColor: AppColors.secondary,
+                            labelStyle: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: isSetTotal ? Colors.white : AppColors.textSecondary,
+                            ),
+                            onSelected: (val) {
+                              if (val) setDialogState(() => isSetTotal = true);
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+
+                    TextField(
+                      controller: qtyController,
+                      keyboardType: TextInputType.number,
+                      autofocus: true,
+                      decoration: InputDecoration(
+                        labelText: isSetTotal ? 'New Total Stock (units)' : 'Restock Units to Add (+)',
+                        hintText: isSetTotal ? '${item.stockQuantity}' : 'Enter quantity to add',
+                        prefixIcon: Icon(
+                          isSetTotal ? Icons.inventory_2_outlined : Icons.add_circle_outline,
+                          color: AppColors.secondary,
+                        ),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                        focusedBorder: const OutlineInputBorder(
+                          borderRadius: BorderRadius.all(Radius.circular(10)),
+                          borderSide: BorderSide(color: AppColors.secondary, width: 2),
+                        ),
+                      ),
+                      onChanged: (_) => setDialogState(() {}),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Resulting stock summary
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: AppColors.tagGreenBg,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'Projected Stock:',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.tagGreenText),
+                          ),
+                          Text(
+                            '${projectedStock < 0 ? 0 : projectedStock} units',
+                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: AppColors.tagGreenText),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('Cancel'),
+                ),
+                ElevatedButton(
+                  onPressed: () {
+                    final enteredVal = int.tryParse(qtyController.text.trim());
+                    if (enteredVal == null || (!isSetTotal && enteredVal <= 0) || (isSetTotal && enteredVal < 0)) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Please enter a valid quantity.')),
+                      );
+                      return;
+                    }
+                    Navigator.pop(ctx, true);
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.secondary,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  child: Text(isSetTotal ? 'Update Stock' : 'Add to Stock'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    if (result == true) {
+      final enteredVal = int.tryParse(qtyController.text.trim()) ?? 0;
+      if (isSetTotal) {
+        await DatabaseHelper.instance.setShopInventoryItem(
+          shopId: widget.shop.id!,
+          barcode: item.barcode,
+          sellingPrice: item.sellingPrice,
+          costPrice: item.costPrice,
+          stockQuantity: enteredVal < 0 ? 0 : enteredVal,
+          lowStockThreshold: item.lowStockThreshold,
+          shelfLocation: item.shelfLocation,
+        );
+      } else {
+        await DatabaseHelper.instance.adjustShopStock(widget.shop.id!, item.barcode, enteredVal);
+      }
+      refreshInventory();
+    }
+  }
+
   Future<void> _confirmRemoveItem(ShopItem item) async {
     final confirm = await showDialog<bool>(
       context: context,
@@ -154,7 +360,7 @@ class ShopInventoryScreenState extends State<ShopInventoryScreen> {
     }
   }
 
-  Future<void> _exportInventory() async {
+  Future<void> exportInventory() async {
     try {
       final file = await ExportService.instance.exportShopInventoryToCsv(widget.shop.id!, widget.shop.name);
       await ExportService.instance.shareFile(file, subject: '${widget.shop.name} Inventory Report');
@@ -171,46 +377,47 @@ class ShopInventoryScreenState extends State<ShopInventoryScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.white,
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Shop Inventory',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
-            ),
-            Text(
-              '${_items.length} items stocked in ${widget.shop.name}',
-              style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
-            ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Export CSV',
-            icon: const Icon(Icons.file_download_outlined, color: AppColors.secondary),
-            onPressed: _exportInventory,
-          ),
-          IconButton(
-            tooltip: 'Refresh',
-            icon: const Icon(Icons.refresh, color: AppColors.textPrimary),
-            onPressed: refreshInventory,
-          ),
-        ],
-      ),
+      appBar: widget.showAppBar
+          ? AppBar(
+              title: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Shop Inventory',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+                  ),
+                  Text(
+                    '${_items.length} items stocked in ${widget.shop.name}',
+                    style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                  ),
+                ],
+              ),
+              actions: [
+                IconButton(
+                  tooltip: 'Export CSV',
+                  icon: const Icon(Icons.file_download_outlined, color: AppColors.secondary),
+                  onPressed: exportInventory,
+                ),
+                IconButton(
+                  tooltip: 'Refresh',
+                  icon: const Icon(Icons.refresh, color: AppColors.textPrimary),
+                  onPressed: refreshInventory,
+                ),
+              ],
+            )
+          : null,
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () {
-          ShopAddStockSheet.show(
+          ShopBarcodeScannerModal.show(
             context,
             shop: widget.shop,
-            barcode: '',
             onInventoryChanged: refreshInventory,
           );
         },
-        backgroundColor: AppColors.secondary,
+        backgroundColor: AppColors.emeraldPrimary,
         foregroundColor: Colors.white,
-        icon: const Icon(Icons.add_shopping_cart_rounded),
-        label: const Text('Add via Barcode', style: TextStyle(fontWeight: FontWeight.w700)),
+        icon: const Icon(Icons.qr_code_scanner_rounded),
+        label: const Text('Scan to Restock', style: TextStyle(fontWeight: FontWeight.w700)),
       ),
       body: Column(
         children: [
@@ -220,19 +427,47 @@ class ShopInventoryScreenState extends State<ShopInventoryScreen> {
             child: TextField(
               controller: _searchController,
               decoration: InputDecoration(
-                hintText: 'Search shop inventory by name, brand, barcode...',
-                prefixIcon: const Icon(Icons.search, size: 20),
-                suffixIcon: _searchController.text.isNotEmpty
-                    ? IconButton(
+                hintText: 'Search product name, SKU or barcode...',
+                prefixIcon: const Icon(Icons.search_rounded, size: 20, color: AppColors.secondary),
+                suffixIcon: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_searchController.text.isNotEmpty)
+                      IconButton(
                         icon: const Icon(Icons.clear, size: 18),
                         onPressed: () {
                           _searchController.clear();
                           refreshInventory();
                         },
-                      )
-                    : null,
+                      ),
+                    IconButton(
+                      icon: const Icon(Icons.qr_code_scanner_rounded, size: 20, color: AppColors.emeraldPrimary),
+                      tooltip: 'Scan Barcode',
+                      onPressed: () {
+                        ShopBarcodeScannerModal.show(
+                          context,
+                          shop: widget.shop,
+                          onInventoryChanged: refreshInventory,
+                        );
+                      },
+                    ),
+                  ],
+                ),
                 contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: const BorderSide(color: AppColors.borderDefault),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: const BorderSide(color: AppColors.borderDefault),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: const BorderSide(color: AppColors.secondary, width: 1.5),
+                ),
+                filled: true,
+                fillColor: AppColors.surfaceContainerLow,
               ),
               onChanged: (_) => refreshInventory(),
             ),
@@ -361,8 +596,8 @@ class ShopInventoryScreenState extends State<ShopInventoryScreen> {
         color: Colors.white,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: item.isLowStock || item.isOutOfStock ? badgeText.withValues(alpha: 0.4) : AppColors.borderDefault,
-          width: item.isLowStock || item.isOutOfStock ? 1.5 : 1,
+          color: AppColors.borderDefault,
+          width: 1,
         ),
         boxShadow: [
           BoxShadow(
@@ -389,23 +624,6 @@ class ShopInventoryScreenState extends State<ShopInventoryScreen> {
                   style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppColors.secondary),
                 ),
               ),
-              const SizedBox(width: 8),
-              if (item.shelfLocation.isNotEmpty) ...[
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: Colors.grey.shade100,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.shelves, size: 12, color: AppColors.textMuted),
-                      const SizedBox(width: 3),
-                      Text(item.shelfLocation, style: const TextStyle(fontSize: 10, color: AppColors.textSecondary)),
-                    ],
-                  ),
-                ),
-              ],
               const Spacer(),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -419,14 +637,14 @@ class ShopInventoryScreenState extends State<ShopInventoryScreen> {
           ),
           const SizedBox(height: 8),
 
-          // Product Name & Brand
+          // Product Name
           Text(
             item.productName,
             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
           ),
           const SizedBox(height: 2),
           Text(
-            '${item.brand} • ${item.unitSize}',
+            item.unitSize,
             style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
           ),
           const SizedBox(height: 8),
@@ -478,17 +696,44 @@ class ShopInventoryScreenState extends State<ShopInventoryScreen> {
                 icon: const Icon(Icons.more_vert, size: 18, color: AppColors.textMuted),
                 padding: EdgeInsets.zero,
                 onSelected: (val) {
-                  if (val == 'edit') {
+                  if (val == 'edit_price') {
                     _editItemPrice(item);
+                  } else if (val == 'restock_qty') {
+                    _editRestockQuantity(item);
                   } else if (val == 'remove') {
                     _confirmRemoveItem(item);
                   }
                 },
                 itemBuilder: (ctx) => [
-                  const PopupMenuItem(value: 'edit', child: Text('Edit Price & Location')),
+                  const PopupMenuItem(
+                    value: 'edit_price',
+                    child: Row(
+                      children: [
+                        Icon(Icons.edit_outlined, size: 16, color: AppColors.secondary),
+                        SizedBox(width: 8),
+                        Text('Edit Price'),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'restock_qty',
+                    child: Row(
+                      children: [
+                        Icon(Icons.add_box_outlined, size: 16, color: AppColors.secondary),
+                        SizedBox(width: 8),
+                        Text('Edit Restock Quantity'),
+                      ],
+                    ),
+                  ),
                   const PopupMenuItem(
                     value: 'remove',
-                    child: Text('Remove from Shop', style: TextStyle(color: AppColors.error)),
+                    child: Row(
+                      children: [
+                        Icon(Icons.delete_outline, size: 16, color: AppColors.error),
+                        SizedBox(width: 8),
+                        Text('Remove from Shop', style: TextStyle(color: AppColors.error)),
+                      ],
+                    ),
                   ),
                 ],
               ),

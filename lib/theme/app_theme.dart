@@ -10,9 +10,9 @@ class AppTheme {
       useMaterial3: true,
       scaffoldBackgroundColor: AppColors.background,
       colorScheme: const ColorScheme.light(
-        primary: AppColors.adminPrimary,
+        primary: AppColors.emeraldPrimary,
         onPrimary: Colors.white,
-        secondary: AppColors.shopPrimary,
+        secondary: AppColors.emeraldPrimary,
         onSecondary: Colors.white,
         surface: AppColors.surface,
         onSurface: AppColors.textPrimary,
@@ -94,7 +94,7 @@ class AppTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: AppColors.adminPrimary, width: 1.5),
+          borderSide: const BorderSide(color: AppColors.emeraldPrimary, width: 1.5),
         ),
         errorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
@@ -113,7 +113,7 @@ class AppTheme {
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.adminPrimary,
+          backgroundColor: AppColors.emeraldPrimary,
           foregroundColor: Colors.white,
           elevation: 0,
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
@@ -137,7 +137,7 @@ class AppTheme {
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          foregroundColor: AppColors.adminPrimary,
+          foregroundColor: AppColors.emeraldPrimary,
           textStyle: GoogleFonts.plusJakartaSans(
             fontSize: 13, fontWeight: FontWeight.w700,
           ),

@@ -1057,6 +1057,110 @@ class DatabaseHelper {
     };
   }
 
+  /// Get sales history for a shop with optional date & payment filtering
+  Future<List<Sale>> getShopSalesFiltered(
+    int shopId, {
+    DateTime? startDate,
+    DateTime? endDate,
+    String? paymentMethod,
+    int limit = 100,
+  }) async {
+    final db = await instance.database;
+    final List<String> whereClauses = ['shop_id = ?'];
+    final List<dynamic> whereArgs = [shopId];
+
+    if (startDate != null) {
+      whereClauses.add('created_at >= ?');
+      whereArgs.add(startDate.toIso8601String());
+    }
+    if (endDate != null) {
+      whereClauses.add('created_at <= ?');
+      whereArgs.add(endDate.toIso8601String());
+    }
+    if (paymentMethod != null && paymentMethod != 'All' && paymentMethod.isNotEmpty) {
+      whereClauses.add('payment_method = ?');
+      whereArgs.add(paymentMethod);
+    }
+
+    final results = await db.query(
+      'sales',
+      where: whereClauses.join(' AND '),
+      whereArgs: whereArgs,
+      orderBy: 'created_at DESC',
+      limit: limit,
+    );
+    return results.map((map) => Sale.fromMap(map)).toList();
+  }
+
+  /// Get top performing products in sales
+  Future<List<Map<String, dynamic>>> getProductVelocity(
+    int shopId, {
+    DateTime? startDate,
+    DateTime? endDate,
+    int limit = 3,
+  }) async {
+    final db = await instance.database;
+    final List<String> whereClauses = ['s.shop_id = ?'];
+    final List<dynamic> whereArgs = [shopId];
+
+    if (startDate != null) {
+      whereClauses.add('s.created_at >= ?');
+      whereArgs.add(startDate.toIso8601String());
+    }
+    if (endDate != null) {
+      whereClauses.add('s.created_at <= ?');
+      whereArgs.add(endDate.toIso8601String());
+    }
+
+    final query = '''
+      SELECT 
+        si.barcode,
+        si.product_name,
+        si.unit_size,
+        SUM(si.quantity) as total_qty,
+        SUM(si.subtotal) as total_revenue
+      FROM sale_items si
+      INNER JOIN sales s ON si.sale_id = s.id
+      WHERE ${whereClauses.join(' AND ')}
+      GROUP BY si.barcode
+      ORDER BY total_qty DESC
+      LIMIT ?
+    ''';
+    whereArgs.add(limit);
+
+    return await db.rawQuery(query, whereArgs);
+  }
+
+  /// Get dead stock / slow moving item
+  Future<Map<String, dynamic>?> getDeadStockItem(int shopId, {DateTime? startDate}) async {
+    final db = await instance.database;
+    final startStr = (startDate ?? DateTime.now().subtract(const Duration(days: 30))).toIso8601String();
+
+    const query = '''
+      SELECT 
+        inv.barcode,
+        p.name as product_name,
+        p.unit_size,
+        inv.stock_quantity,
+        inv.selling_price
+      FROM shop_inventory inv
+      INNER JOIN products p ON inv.barcode = p.barcode
+      WHERE inv.shop_id = ? AND inv.stock_quantity > 0
+        AND inv.barcode NOT IN (
+          SELECT DISTINCT si.barcode 
+          FROM sale_items si 
+          INNER JOIN sales s ON si.sale_id = s.id 
+          WHERE s.shop_id = ? AND s.created_at >= ?
+        )
+      ORDER BY inv.stock_quantity DESC
+      LIMIT 1
+    ''';
+
+    final res = await db.rawQuery(query, [shopId, shopId, startStr]);
+    if (res.isNotEmpty) return res.first;
+    return null;
+  }
+
   /// Close database connection
   Future<void> close() async {
     final db = await instance.database;

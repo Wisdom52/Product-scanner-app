@@ -4,7 +4,6 @@ import '../../services/database_helper.dart';
 import '../../theme/app_colors.dart';
 import 'account/shop_dialogs.dart';
 import 'dashboard/shop_dashboard_screen.dart';
-import 'inventory/shop_add_stock_sheet.dart';
 import 'inventory/shop_inventory_screen.dart';
 import 'pos/shop_pos_screen.dart';
 import 'sales/shop_sales_history_screen.dart';
@@ -22,9 +21,9 @@ class _ShopShellState extends State<ShopShell> {
   late Shop _shop;
   int _lowStockCount = 0;
 
-  final GlobalKey<ShopDashboardScreenState>   _dashKey = GlobalKey();
-  final GlobalKey<ShopInventoryScreenState>   _invKey  = GlobalKey();
-  final GlobalKey<ShopSalesHistoryScreenState>_salesKey= GlobalKey();
+  final GlobalKey<ShopDashboardScreenState> _dashKey = GlobalKey();
+  final GlobalKey<ShopInventoryScreenState> _invKey = GlobalKey();
+  final GlobalKey<ShopSalesHistoryScreenState> _salesKey = GlobalKey();
 
   @override
   void initState() {
@@ -48,11 +47,16 @@ class _ShopShellState extends State<ShopShell> {
     _refreshBadge();
   }
 
-  void _onTabTapped(int index) {
+  void _onTabTapped(int index, {int? subTab}) {
     setState(() => _currentIndex = index);
-    if (index == 0) _dashKey.currentState?.refreshDashboard();
-    else if (index == 2) { _invKey.currentState?.refreshInventory(); _refreshBadge(); }
-    else if (index == 3) _salesKey.currentState?.refreshSales();
+    if (index == 0) {
+      _dashKey.currentState?.refreshDashboard();
+    } else if (index == 2) {
+      _invKey.currentState?.refreshInventory();
+      _refreshBadge();
+    } else if (index == 3) {
+      _salesKey.currentState?.refreshSales();
+    }
   }
 
   Future<void> _openShopSettings() async {
@@ -66,15 +70,6 @@ class _ShopShellState extends State<ShopShell> {
     }
   }
 
-  void _openBarcodeLookup() {
-    ShopAddStockSheet.show(
-      context,
-      shop: _shop,
-      barcode: '',
-      onInventoryChanged: _onDataChanged,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -82,14 +77,24 @@ class _ShopShellState extends State<ShopShell> {
         index: _currentIndex,
         children: [
           ShopDashboardScreen(
-            key: _dashKey, shop: _shop,
+            key: _dashKey,
+            shop: _shop,
             onNavigateTab: _onTabTapped,
             onInventoryChanged: _onDataChanged,
             onEditShop: _openShopSettings,
           ),
-          ShopPosScreen(shop: _shop, onInventoryChanged: _onDataChanged),
-          ShopInventoryScreen(key: _invKey, shop: _shop),
-          ShopSalesHistoryScreen(key: _salesKey, shop: _shop),
+          ShopPosScreen(
+            shop: _shop,
+            onInventoryChanged: _onDataChanged,
+          ),
+          ShopInventoryScreen(
+            key: _invKey,
+            shop: _shop,
+          ),
+          ShopSalesHistoryScreen(
+            key: _salesKey,
+            shop: _shop,
+          ),
         ],
       ),
       bottomNavigationBar: _buildNavBar(),
@@ -98,20 +103,25 @@ class _ShopShellState extends State<ShopShell> {
 
   Widget _buildNavBar() {
     return Container(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: Colors.white,
-        border: Border(top: BorderSide(color: AppColors.borderDefault, width: 1)),
+        border: const Border(top: BorderSide(color: Color(0xFFE2E8F0), width: 1)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.05),
+            blurRadius: 16,
+            offset: const Offset(0, -4),
+          ),
+        ],
       ),
       child: SafeArea(
         child: SizedBox(
           height: 64,
           child: Row(
             children: [
-              _navItem(0, Icons.home_outlined, Icons.home_rounded, 'Overview'),
+              _navItem(0, Icons.dashboard_outlined, Icons.dashboard_rounded, 'Overview'),
               _navItem(1, Icons.point_of_sale_outlined, Icons.point_of_sale_rounded, 'Cashier'),
-              _centerLookupButton(),
-              _navItem(2, Icons.inventory_2_outlined, Icons.inventory_2_rounded, 'Stock',
-                  badge: _lowStockCount),
+              _navItem(2, Icons.inventory_2_outlined, Icons.inventory_2_rounded, 'Inventory', badge: _lowStockCount),
               _navItem(3, Icons.receipt_long_outlined, Icons.receipt_long_rounded, 'Sales'),
             ],
           ),
@@ -135,23 +145,26 @@ class _ShopShellState extends State<ShopShell> {
               children: [
                 Icon(
                   active ? activeIcon : icon,
-                  size: 22,
-                  color: active ? AppColors.shopPrimary : AppColors.textMuted,
+                  size: 24,
+                  color: active ? AppColors.emeraldPrimary : const Color(0xFF64748B),
                 ),
                 if (badge > 0)
                   Positioned(
-                    top: -4, right: -6,
+                    top: -4,
+                    right: -8,
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
                       decoration: BoxDecoration(
-                        color: AppColors.amber,
+                        color: AppColors.error,
                         borderRadius: BorderRadius.circular(8),
                       ),
                       constraints: const BoxConstraints(minWidth: 16, minHeight: 14),
                       child: Text(
                         badge > 99 ? '99+' : '$badge',
                         style: const TextStyle(
-                          fontSize: 9, fontWeight: FontWeight.w900, color: Colors.white,
+                          fontSize: 9,
+                          fontWeight: FontWeight.w900,
+                          color: Colors.white,
                         ),
                         textAlign: TextAlign.center,
                       ),
@@ -163,50 +176,9 @@ class _ShopShellState extends State<ShopShell> {
             Text(
               label,
               style: TextStyle(
-                fontSize: 10,
-                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                color: active ? AppColors.shopPrimary : AppColors.textMuted,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _centerLookupButton() {
-    return GestureDetector(
-      onTap: _openBarcodeLookup,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              width: 46, height: 46,
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [AppColors.shopPrimary, Color(0xFF7B7EF8)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                shape: BoxShape.circle,
-                boxShadow: [
-                  BoxShadow(
-                    color: AppColors.shopPrimary.withValues(alpha: 0.35),
-                    blurRadius: 10,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: const Icon(Icons.qr_code_scanner_rounded, color: Colors.white, size: 22),
-            ),
-            const SizedBox(height: 2),
-            const Text(
-              'Lookup',
-              style: TextStyle(
-                fontSize: 10, fontWeight: FontWeight.w700,
-                color: AppColors.shopPrimary,
+                fontSize: 11,
+                fontWeight: active ? FontWeight.w800 : FontWeight.w500,
+                color: active ? AppColors.emeraldPrimary : const Color(0xFF64748B),
               ),
             ),
           ],

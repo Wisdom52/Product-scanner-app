@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import '../../../models/sale.dart';
 import '../../../models/shop.dart';
 import '../../../models/shop_item.dart';
@@ -6,12 +7,11 @@ import '../../../services/app_mode_service.dart';
 import '../../../services/database_helper.dart';
 import '../../../theme/app_colors.dart';
 import '../account/shop_dialogs.dart';
-import '../inventory/shop_add_stock_sheet.dart';
 import '../receipt_dialog.dart';
 
 class ShopDashboardScreen extends StatefulWidget {
   final Shop shop;
-  final Function(int) onNavigateTab;
+  final Function(int tab, {int? subTab}) onNavigateTab;
   final VoidCallback? onInventoryChanged;
   final VoidCallback? onEditShop;
 
@@ -28,13 +28,16 @@ class ShopDashboardScreen extends StatefulWidget {
 }
 
 class ShopDashboardScreenState extends State<ShopDashboardScreen> {
-  Map<String, dynamic> _metrics    = {};
-  List<ShopItem>       _lowStock   = [];
-  List<Sale>           _recentSales= [];
+  Map<String, dynamic> _metrics = {};
+  List<ShopItem> _lowStock = [];
+  List<Sale> _recentSales = [];
   bool _isLoading = true;
 
   @override
-  void initState() { super.initState(); refreshDashboard(); }
+  void initState() {
+    super.initState();
+    refreshDashboard();
+  }
 
   Future<void> refreshDashboard() async {
     setState(() => _isLoading = true);
@@ -42,10 +45,17 @@ class ShopDashboardScreenState extends State<ShopDashboardScreen> {
       final m = await DatabaseHelper.instance.getShopMetrics(widget.shop.id!);
       final l = await DatabaseHelper.instance.getLowStockItems(widget.shop.id!, limit: 5);
       final s = await DatabaseHelper.instance.getShopSales(widget.shop.id!, limit: 5);
-      if (mounted) setState(() {
-        _metrics = m; _lowStock = l; _recentSales = s; _isLoading = false;
-      });
-    } catch (_) { if (mounted) setState(() => _isLoading = false); }
+      if (mounted) {
+        setState(() {
+          _metrics = m;
+          _lowStock = l;
+          _recentSales = s;
+          _isLoading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _isLoading = false);
+    }
   }
 
   Future<void> _quickRestock(ShopItem item, int delta) async {
@@ -70,7 +80,10 @@ class ShopDashboardScreenState extends State<ShopDashboardScreen> {
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.error, foregroundColor: Colors.white),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.error,
+              foregroundColor: Colors.white,
+            ),
             child: const Text('Sign Out'),
           ),
         ],
@@ -79,369 +92,969 @@ class ShopDashboardScreenState extends State<ShopDashboardScreen> {
     if (ok == true) AppModeService.instance.signOut();
   }
 
+  void _showMerchantMenu() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 40,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 16),
+                decoration: BoxDecoration(
+                  color: AppColors.slateBorder,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              ListTile(
+                leading: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: AppColors.shopBgLight,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(Icons.storefront_rounded, color: AppColors.emeraldPrimary),
+                ),
+                title: Text(
+                  widget.shop.name,
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                ),
+                subtitle: Text(
+                  '${widget.shop.location.isNotEmpty ? widget.shop.location : "Main"} • ${widget.shop.currency}',
+                  style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                ),
+              ),
+              const Divider(height: 20),
+              if (AppModeService.instance.allShops.length > 1)
+                ListTile(
+                  leading: const Icon(Icons.swap_horiz_rounded, color: AppColors.emeraldPrimary),
+                  title: const Text('Switch Shop', style: TextStyle(fontWeight: FontWeight.w600)),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    SwitchShopSheet.show(context);
+                  },
+                ),
+              ListTile(
+                leading: const Icon(Icons.settings_outlined, color: AppColors.textPrimary),
+                title: const Text('Shop Settings', style: TextStyle(fontWeight: FontWeight.w600)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  widget.onEditShop?.call();
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.logout_rounded, color: AppColors.error),
+                title: const Text('Sign Out', style: TextStyle(color: AppColors.error, fontWeight: FontWeight.w700)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _confirmSignOut();
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final cur = widget.shop.currency;
     final revenue = (_metrics['today_revenue'] as num?)?.toDouble() ?? 0.0;
-    final profit  = (_metrics['today_profit']  as num?)?.toDouble() ?? 0.0;
-    final orders  = (_metrics['today_orders']  as num?)?.toInt()    ?? 0;
-    final units   = (_metrics['total_units']   as num?)?.toInt()    ?? 0;
+    final profit = (_metrics['today_profit'] as num?)?.toDouble() ?? 0.0;
+    final orders = (_metrics['today_orders'] as num?)?.toInt() ?? 0;
+    final avgBasket = orders > 0 ? (revenue / orders) : 0.0;
+    final margin = revenue > 0 ? ((profit / revenue) * 100) : 0.0;
+    final todayFormatted = DateFormat('EEE, MMM d').format(DateTime.now());
+    final ownerGreeting = widget.shop.ownerName.isNotEmpty ? widget.shop.ownerName : widget.shop.name;
+    final locationName = widget.shop.location.isNotEmpty ? widget.shop.location : 'Main';
 
     return Scaffold(
-      backgroundColor: AppColors.background,
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator(color: AppColors.shopPrimary))
-          : RefreshIndicator(
-              color: AppColors.shopPrimary,
-              onRefresh: refreshDashboard,
-              child: CustomScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                slivers: [
-                  // ── App bar ──────────────────────────────────────────────
-                  SliverAppBar(
-                    pinned: true,
-                    backgroundColor: Colors.white,
-                    elevation: 0,
-                    scrolledUnderElevation: 1,
-                    shadowColor: AppColors.borderDefault,
-                    toolbarHeight: 64,
-                    automaticallyImplyLeading: false,
-                    title: Row(
+      backgroundColor: const Color(0xFFF8F9FF),
+      appBar: AppBar(
+        backgroundColor: Colors.white,
+        elevation: 0,
+        scrolledUnderElevation: 1,
+        shadowColor: Colors.black.withValues(alpha: 0.06),
+        toolbarHeight: 64,
+        automaticallyImplyLeading: false,
+        title: Row(
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: AppColors.emeraldPrimary,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(Icons.qr_code_scanner_rounded, color: Colors.white, size: 20),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: GestureDetector(
+                onTap: _showMerchantMenu,
+                behavior: HitTestBehavior.opaque,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'StockPulse',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.textPrimary,
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Container(
-                          width: 36, height: 36,
-                          decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                              colors: [AppColors.shopPrimary, Color(0xFF7B7EF8)],
-                              begin: Alignment.topLeft, end: Alignment.bottomRight,
+                        Flexible(
+                          child: Text(
+                            '${widget.shop.name} • $locationName',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: AppColors.textSecondary,
+                              fontWeight: FontWeight.w500,
                             ),
-                            borderRadius: BorderRadius.circular(10),
+                            overflow: TextOverflow.ellipsis,
                           ),
-                          child: const Icon(Icons.storefront_rounded, color: Colors.white, size: 18),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(widget.shop.name,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900,
-                                      color: AppColors.textPrimary, letterSpacing: -0.3)),
-                              Row(
-                                children: [
-                                  Container(
-                                    width: 6, height: 6,
-                                    decoration: const BoxDecoration(
-                                      color: AppColors.green, shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  const Text('Shop Owner · Active',
-                                      style: TextStyle(fontSize: 10, color: AppColors.textMuted,
-                                          fontWeight: FontWeight.w600)),
-                                ],
+                        const SizedBox(width: 2),
+                        const Icon(Icons.expand_more_rounded, size: 14, color: AppColors.textSecondary),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          // Profile / Settings Button
+          GestureDetector(
+            onTap: _showMerchantMenu,
+            child: Container(
+              margin: const EdgeInsets.only(right: 14),
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: AppColors.emeraldPrimary.withValues(alpha: 0.3), width: 1.5),
+                color: AppColors.shopBgLight,
+              ),
+              child: Center(
+                child: Text(
+                  ownerGreeting.isNotEmpty ? ownerGreeting[0].toUpperCase() : 'S',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.emeraldPrimary,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator(color: AppColors.emeraldPrimary))
+          : RefreshIndicator(
+              color: AppColors.emeraldPrimary,
+              onRefresh: refreshDashboard,
+              child: SingleChildScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // ── 1. Greeting ──────────────────────────────────────
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                'Good morning, $ownerGreeting',
+                                style: const TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.textPrimary,
+                                  letterSpacing: -0.3,
+                                ),
+                                overflow: TextOverflow.ellipsis,
                               ),
-                            ],
+                            ),
+                            const SizedBox(width: 4),
+                            const Text('👋', style: TextStyle(fontSize: 18)),
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          '${widget.shop.name} • $todayFormatted',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppColors.textSecondary,
+                            fontWeight: FontWeight.w500,
                           ),
                         ),
                       ],
                     ),
-                    actions: [
-                      if (AppModeService.instance.allShops.length > 1)
-                        Container(
-                          margin: const EdgeInsets.only(right: 4),
-                          decoration: BoxDecoration(
-                            color: AppColors.shopBgLight,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: IconButton(
-                            icon: const Icon(Icons.swap_horiz_rounded, size: 20, color: AppColors.shopPrimary),
-                            onPressed: () => SwitchShopSheet.show(context),
-                            tooltip: 'Switch Shop',
-                          ),
-                        ),
-                      Container(
-                        margin: const EdgeInsets.only(right: 4),
-                        decoration: BoxDecoration(
-                          color: AppColors.surfaceContainerLow,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: IconButton(
-                          icon: const Icon(Icons.settings_outlined, size: 20, color: AppColors.textSecondary),
-                          onPressed: widget.onEditShop,
-                          tooltip: 'Shop Settings',
-                        ),
-                      ),
-                      Container(
-                        margin: const EdgeInsets.only(right: 12),
-                        decoration: BoxDecoration(
-                          color: AppColors.errorBg,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: IconButton(
-                          icon: const Icon(Icons.logout_rounded, size: 20, color: AppColors.error),
-                          onPressed: _confirmSignOut,
-                          tooltip: 'Sign Out',
-                        ),
-                      ),
-                    ],
-                  ),
+                    const SizedBox(height: 16),
 
-                  // ── Body ─────────────────────────────────────────────────
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-                    sliver: SliverList(
-                      delegate: SliverChildListDelegate([
-
-                        // Shop hero banner
-                        Container(
-                          padding: const EdgeInsets.all(20),
-                          decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                              colors: [AppColors.shopPrimary, Color(0xFF6568F5)],
-                              begin: Alignment.topLeft, end: Alignment.bottomRight,
+                    // ── 2. Hero Big POS Button ("New Sale") ───────────────
+                    GestureDetector(
+                      onTap: () => widget.onNavigateTab(1),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: AppColors.emeraldPrimary,
+                          borderRadius: BorderRadius.circular(16),
+                          boxShadow: [
+                            BoxShadow(
+                              color: AppColors.emeraldPrimary.withValues(alpha: 0.28),
+                              blurRadius: 16,
+                              offset: const Offset(0, 6),
                             ),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                      decoration: BoxDecoration(
-                                        color: Colors.white.withValues(alpha: 0.2),
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                      child: const Text(
-                                        'TODAY\'S PERFORMANCE',
-                                        style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800,
-                                            color: Colors.white70, letterSpacing: 0.5),
-                                      ),
+                          ],
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 48,
+                              height: 48,
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: const Icon(
+                                Icons.qr_code_scanner_rounded,
+                                color: Colors.white,
+                                size: 28,
+                              ),
+                            ),
+                            const SizedBox(width: 14),
+                            const Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'New Sale (Scan POS)',
+                                    style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w800,
+                                      color: Colors.white,
+                                      letterSpacing: -0.2,
                                     ),
-                                    const SizedBox(height: 10),
-                                    Text('$cur ${revenue.toStringAsFixed(0)}',
-                                        style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900,
-                                            color: Colors.white, letterSpacing: -0.8)),
-                                    Text('Revenue · $orders orders today',
-                                        style: const TextStyle(fontSize: 12, color: Colors.white70)),
-                                    const SizedBox(height: 14),
-                                    GestureDetector(
-                                      onTap: () => widget.onNavigateTab(1),
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                                        decoration: BoxDecoration(
-                                          color: Colors.white,
-                                          borderRadius: BorderRadius.circular(10),
-                                        ),
-                                        child: const Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Icon(Icons.point_of_sale_rounded,
-                                                color: AppColors.shopPrimary, size: 16),
-                                            SizedBox(width: 6),
-                                            Text('Open Cashier',
-                                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
-                                                    color: AppColors.shopPrimary)),
-                                          ],
-                                        ),
+                                  ),
+                                  SizedBox(height: 2),
+                                  Text(
+                                    'Tap to open scanner or keypad',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: AppColors.onPrimaryContainer,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Container(
+                              width: 32,
+                              height: 32,
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.2),
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                Icons.arrow_forward_rounded,
+                                color: Colors.white,
+                                size: 18,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // ── Sub-actions (Restock & Data) ──────────────────────
+                    Row(
+                      children: [
+                        Expanded(
+                          child: GestureDetector(
+                            onTap: () => widget.onNavigateTab(2),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(14),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.04),
+                                    blurRadius: 8,
+                                    offset: const Offset(0, 2),
+                                  ),
+                                ],
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Container(
+                                    width: 32,
+                                    height: 32,
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFDCE9FF),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: const Icon(Icons.add_box_rounded, color: AppColors.emeraldPrimary, size: 20),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  const Text(
+                                    'Restock Items',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.textPrimary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: GestureDetector(
+                            onTap: () => widget.onNavigateTab(3),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(14),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.04),
+                                    blurRadius: 8,
+                                    offset: const Offset(0, 2),
+                                  ),
+                                ],
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Container(
+                                    width: 32,
+                                    height: 32,
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFDCE9FF),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: const Icon(Icons.receipt_long_rounded, color: Color(0xFF565E74), size: 20),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  const Text(
+                                    'Sales Report',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.textPrimary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
+
+                    // ── 3. Performance Overview Bento Grid ("Today's Pulse") ─
+                    const Text(
+                      "Today's Pulse",
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.textPrimary,
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Gross Revenue Hero Card
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(18),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.04),
+                            blurRadius: 10,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                'Gross Revenue',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFEFF4FF),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.trending_up_rounded, size: 14, color: Color(0xFF007952)),
+                                    SizedBox(width: 4),
+                                    Text(
+                                      '+14.2%',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF007952),
                                       ),
                                     ),
                                   ],
                                 ),
                               ),
-                              const SizedBox(width: 10),
-                              const Icon(Icons.trending_up_rounded, size: 54, color: Colors.white12),
                             ],
                           ),
+                          const SizedBox(height: 8),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.baseline,
+                            textBaseline: TextBaseline.alphabetic,
+                            children: [
+                              Text(
+                                '$cur ${revenue.toStringAsFixed(0)}',
+                                style: const TextStyle(
+                                  fontSize: 26,
+                                  fontWeight: FontWeight.w900,
+                                  color: AppColors.textPrimary,
+                                  letterSpacing: -0.6,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                '$orders sales today',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.textSecondary,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          // Sparkline Graphic
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              _sparkBar(0.35, false),
+                              const SizedBox(width: 6),
+                              _sparkBar(0.50, false),
+                              const SizedBox(width: 6),
+                              _sparkBar(0.40, false),
+                              const SizedBox(width: 6),
+                              _sparkBar(0.75, false),
+                              const SizedBox(width: 6),
+                              _sparkBar(0.60, false),
+                              const SizedBox(width: 6),
+                              _sparkBar(0.85, false),
+                              const SizedBox(width: 6),
+                              _sparkBar(1.00, true),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Dual Sub-metrics Grid (Net Profit + Orders)
+                    Row(
+                      children: [
+                        // Net Profit Card
+                        Expanded(
+                          child: Container(
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(16),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.04),
+                                  blurRadius: 8,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ],
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      'Est. Net Profit',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: AppColors.textSecondary,
+                                      ),
+                                    ),
+                                    Icon(Icons.savings_outlined, size: 18, color: Color(0xFF007952)),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  '$cur ${profit.toStringAsFixed(0)}',
+                                  style: const TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppColors.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFEFF4FF),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    '${margin.toStringAsFixed(1)}% margin',
+                                    style: const TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF007952),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
+                        const SizedBox(width: 12),
+                        // Orders Count Card
+                        Expanded(
+                          child: Container(
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(16),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.04),
+                                  blurRadius: 8,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ],
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      'Orders Count',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: AppColors.textSecondary,
+                                      ),
+                                    ),
+                                    Icon(Icons.shopping_bag_outlined, size: 18, color: AppColors.emeraldPrimary),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  '$orders sales',
+                                  style: const TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppColors.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  'Avg: $cur ${avgBasket.toStringAsFixed(0)}',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: AppColors.textSecondary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
 
-                        const SizedBox(height: 16),
-
-                        // KPI row
+                    // ── 4. Priority Stock Watch ───────────────────────────
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
                         Row(
                           children: [
-                            Expanded(child: _kpiCard('Profit', '$cur ${profit.toStringAsFixed(0)}',
-                                Icons.savings_rounded, AppColors.green, AppColors.greenBg)),
-                            const SizedBox(width: 10),
-                            Expanded(child: _kpiCard('Stock Units', '$units',
-                                Icons.inventory_2_rounded, AppColors.amber, AppColors.tagAmberBg)),
+                            const Text(
+                              'Priority Stock Watch',
+                              style: TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.textPrimary,
+                                letterSpacing: -0.3,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                              decoration: const BoxDecoration(
+                                color: AppColors.error,
+                                shape: BoxShape.circle,
+                              ),
+                              child: Text(
+                                '${_lowStock.length}',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
                           ],
                         ),
-
-                        const SizedBox(height: 20),
-
-                        // Quick actions
-                        Row(
-                          children: [
-                            Expanded(child: _actionBtn(
-                              Icons.qr_code_scanner_rounded, 'Lookup Product',
-                              onTap: () {
-                                ShopAddStockSheet.show(context,
-                                    shop: widget.shop, barcode: '',
-                                    onInventoryChanged: () {
-                                      widget.onInventoryChanged?.call();
-                                      refreshDashboard();
-                                    });
-                              },
-                            )),
-                            const SizedBox(width: 10),
-                            Expanded(child: _actionBtn(
-                              Icons.inventory_2_outlined, 'My Stock',
-                              onTap: () => widget.onNavigateTab(2),
-                            )),
-                            const SizedBox(width: 10),
-                            Expanded(child: _actionBtn(
-                              Icons.receipt_long_outlined, 'Sales Log',
-                              onTap: () => widget.onNavigateTab(3),
-                            )),
-                          ],
+                        GestureDetector(
+                          onTap: () => widget.onNavigateTab(2),
+                          child: Text(
+                            'View All (${_lowStock.length})',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.emeraldPrimary,
+                            ),
+                          ),
                         ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
 
-                        const SizedBox(height: 28),
-
-                        // Low stock alerts
-                        if (_lowStock.isNotEmpty) ...[
-                          _sectionHeader(
-                            icon: Icons.warning_amber_rounded,
-                            iconColor: AppColors.amber,
-                            title: 'Low Stock (${_lowStock.length})',
-                            action: 'Restock All', onAction: () => widget.onNavigateTab(2),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.04),
+                            blurRadius: 8,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      child: Column(
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Row(
+                                children: [
+                                  Container(
+                                    width: 8,
+                                    height: 8,
+                                    decoration: const BoxDecoration(
+                                      color: AppColors.error,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  const Text(
+                                    'Low Stock Alert',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.error,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              Text(
+                                '${_lowStock.length} critical items',
+                                style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                              ),
+                            ],
                           ),
                           const SizedBox(height: 10),
-                          ..._lowStock.map((item) => _lowStockRow(item, cur)),
-                          const SizedBox(height: 20),
+                          if (_lowStock.isEmpty)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 14),
+                              child: Text(
+                                'All stocked items are above alert levels! 👍',
+                                style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                              ),
+                            )
+                          else
+                            ..._lowStock.map((item) => _buildLowStockRow(item, cur)),
                         ],
-
-                        // Recent sales
-                        _sectionHeader(
-                          icon: Icons.receipt_outlined,
-                          iconColor: AppColors.shopPrimary,
-                          title: 'Recent Sales',
-                          action: 'Full History', onAction: () => widget.onNavigateTab(3),
-                        ),
-                        const SizedBox(height: 10),
-                        if (_recentSales.isEmpty)
-                          _emptyCard('No sales yet. Open the Cashier tab to make a sale!')
-                        else
-                          ..._recentSales.map((s) => _saleRow(s, cur)),
-                      ]),
+                      ),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 24),
+
+                    // ── 5. Live Today Recent Checkouts ────────────────────
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Row(
+                          children: [
+                            Text(
+                              'Recent Checkouts',
+                              style: TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.textPrimary,
+                                letterSpacing: -0.3,
+                              ),
+                            ),
+                            SizedBox(width: 8),
+                            Icon(Icons.point_of_sale_rounded, size: 16, color: AppColors.emeraldPrimary),
+                          ],
+                        ),
+                        GestureDetector(
+                          onTap: () => widget.onNavigateTab(3),
+                          child: const Text(
+                            'View All',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.emeraldPrimary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+
+                    Container(
+                      width: double.infinity,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.04),
+                            blurRadius: 8,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      child: _recentSales.isEmpty
+                          ? Padding(
+                              padding: const EdgeInsets.all(20),
+                              child: Center(
+                                child: Text(
+                                  'No checkouts yet today. Open Cashier to start selling!',
+                                  style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
+                            )
+                          : ListView.separated(
+                              shrinkWrap: true,
+                              physics: const NeverScrollableScrollPhysics(),
+                              itemCount: _recentSales.length,
+                              separatorBuilder: (_, __) => const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+                              itemBuilder: (ctx, i) {
+                                final s = _recentSales[i];
+                                return _buildSaleItem(s, cur);
+                              },
+                            ),
+                    ),
+                    const SizedBox(height: 20),
+
+                    // ── 6. EOD Cash Drawer Tally Banner ───────────────────
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEFF4FF),
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 38,
+                            height: 38,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFDCE9FF),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: const Icon(
+                              Icons.account_balance_wallet_rounded,
+                              color: AppColors.emeraldPrimary,
+                              size: 20,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          const Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'EOD Cash Drawer Tally',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppColors.textPrimary,
+                                  ),
+                                ),
+                                SizedBox(height: 2),
+                                Text(
+                                  'Physical cash ready to balance',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          GestureDetector(
+                            onTap: () => widget.onNavigateTab(3),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(8),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.05),
+                                    blurRadius: 4,
+                                    offset: const Offset(0, 1),
+                                  ),
+                                ],
+                              ),
+                              child: const Text(
+                                'Reconcile',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.emeraldPrimary,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
     );
   }
 
-  // ── Helpers ──────────────────────────────────────────────────────────────
-
-  Widget _kpiCard(String label, String value, IconData icon, Color color, Color bg) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.borderDefault),
-      ),
-      child: Row(
-        children: [
-          Container(width: 38, height: 38,
-              decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(10)),
-              child: Icon(icon, color: color, size: 18)),
-          const SizedBox(width: 10),
-          Expanded(child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(value, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900,
-                  color: color, letterSpacing: -0.3)),
-              Text(label, style: const TextStyle(fontSize: 11, color: AppColors.textMuted,
-                  fontWeight: FontWeight.w500)),
-            ],
-          )),
-        ],
-      ),
-    );
-  }
-
-  Widget _actionBtn(IconData icon, String label, {required VoidCallback onTap}) {
-    return GestureDetector(
-      onTap: onTap,
+  Widget _sparkBar(double heightFraction, bool isHighlighted) {
+    return Expanded(
       child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 14),
+        height: 36 * heightFraction,
         decoration: BoxDecoration(
-          color: AppColors.shopBgLight,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: AppColors.shopPrimary.withValues(alpha: 0.2)),
-        ),
-        child: Column(
-          children: [
-            Icon(icon, color: AppColors.shopPrimary, size: 22),
-            const SizedBox(height: 6),
-            Text(label, textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.shopPrimary)),
-          ],
+          color: isHighlighted ? AppColors.emeraldPrimary : const Color(0xFFDCE9FF),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(3)),
         ),
       ),
     );
   }
 
-  Widget _sectionHeader({
-    required IconData icon, required Color iconColor,
-    required String title, required String action, required VoidCallback? onAction,
-  }) {
-    return Row(
-      children: [
-        Icon(icon, size: 18, color: iconColor),
-        const SizedBox(width: 6),
-        Expanded(child: Text(title,
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppColors.textPrimary))),
-        if (action.isNotEmpty && onAction != null)
-          GestureDetector(
-            onTap: onAction,
-            child: Text(action,
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.shopPrimary)),
-          ),
-      ],
-    );
-  }
-
-  Widget _lowStockRow(ShopItem item, String cur) {
+  Widget _buildLowStockRow(ShopItem item, String cur) {
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
-        color: AppColors.tagAmberBg.withValues(alpha: 0.5),
+        color: const Color(0xFFEFF4FF),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.amber.withValues(alpha: 0.3)),
       ),
       child: Row(
         children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: const Center(
+              child: Icon(Icons.inventory_2_rounded, size: 20, color: AppColors.emeraldPrimary),
+            ),
+          ),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(item.productName,
-                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppColors.textPrimary)),
-                Text('${item.unitSize} · Only ${item.stockQuantity} left (alert: ${item.lowStockThreshold})',
-                    style: const TextStyle(fontSize: 11, color: AppColors.tagAmberText, fontWeight: FontWeight.w600)),
+                Text(
+                  item.productName,
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppColors.textPrimary),
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  '${item.stockQuantity} left (Min ${item.lowStockThreshold})',
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.error),
+                ),
               ],
             ),
           ),
-          const SizedBox(width: 8),
           GestureDetector(
             onTap: () => _quickRestock(item, 10),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
-                color: AppColors.amber,
+                color: AppColors.emeraldPrimary,
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: const Text('+10',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Colors.white)),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.add_shopping_cart_rounded, size: 14, color: Colors.white),
+                  SizedBox(width: 4),
+                  Text(
+                    'Reorder',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ],
@@ -449,67 +1062,82 @@ class ShopDashboardScreenState extends State<ShopDashboardScreen> {
     );
   }
 
-  Widget _saleRow(Sale s, String cur) {
-    return GestureDetector(
+  Widget _buildSaleItem(Sale s, String cur) {
+    final isMpesa = s.paymentMethod.toLowerCase().contains('mpesa') || s.paymentMethod.toLowerCase().contains('m-pesa');
+    final timeStr = DateFormat('hh:mm a').format(s.createdAt);
+
+    return InkWell(
       onTap: () => _viewReceipt(s),
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 8),
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: AppColors.borderDefault),
-        ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         child: Row(
           children: [
             Container(
-              width: 40, height: 40,
+              width: 38,
+              height: 38,
               decoration: BoxDecoration(
-                color: AppColors.shopBgLight,
+                color: const Color(0xFFEFF4FF),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: const Icon(Icons.receipt_rounded, color: AppColors.shopPrimary, size: 20),
+              child: Icon(
+                isMpesa ? Icons.phone_android_rounded : Icons.payments_rounded,
+                color: isMpesa ? AppColors.emeraldPrimary : const Color(0xFF565E74),
+                size: 20,
+              ),
             ),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(s.receiptNumber,
-                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppColors.textPrimary)),
-                  Text('${s.itemsCount} items · ${s.paymentMethod}',
-                      style: const TextStyle(fontSize: 11, color: AppColors.textMuted)),
+                  Text(
+                    '#${s.receiptNumber}',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${s.paymentMethod} • $timeStr',
+                    style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                  ),
                 ],
               ),
             ),
             Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Text('$cur ${s.totalAmount.toStringAsFixed(0)}',
-                    style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: AppColors.textPrimary)),
-                if (s.profit > 0)
-                  Text('+${s.profit.toStringAsFixed(0)} profit',
-                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppColors.green)),
+                Text(
+                  '$cur ${s.totalAmount.toStringAsFixed(0)}',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w900,
+                    fontSize: 14,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.check_circle_rounded, size: 12, color: Color(0xFF007952)),
+                    SizedBox(width: 3),
+                    Text(
+                      'Paid',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF007952),
+                      ),
+                    ),
+                  ],
+                ),
               ],
             ),
-            const SizedBox(width: 6),
-            const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted, size: 18),
           ],
         ),
       ),
-    );
-  }
-
-  Widget _emptyCard(String text) {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: AppColors.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.borderSubtle),
-      ),
-      child: Text(text, textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
     );
   }
 }

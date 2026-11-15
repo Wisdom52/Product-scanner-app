@@ -78,3 +78,11 @@ coverage/
 **/android/app/build/
 .metadata
 
+# Design assets & mockups
+Product-Scanner-App-Design/
+product-scanner-app-design/
+Product-scanner-App-Design/
+
+# Agent local artifacts
+.gemini/
+

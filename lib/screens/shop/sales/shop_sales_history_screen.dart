@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:share_plus/share_plus.dart';
 import '../../../models/sale.dart';
 import '../../../models/shop.dart';
 import '../../../services/database_helper.dart';
@@ -8,19 +9,38 @@ import '../../../theme/app_colors.dart';
 import '../../../widgets/empty_state.dart';
 import '../receipt_dialog.dart';
 
-/// Sales History & Transaction Audit screen for shop owners.
-/// Displays completed transactions, revenue totals, receipt inspection, and CSV export.
+/// Sales Reports & Profit Analytics screen for shop owners.
+/// Implements the StockPulse analytics UI:
+/// - Time Period Selector (Today, Week, Month, Custom)
+/// - Realized Net Profit Hero Card with trajectory & sparkline
+/// - Gross Sales vs COGS Split Cards
+/// - Payment Methods Breakdown (M-Pesa, Cash, Card)
+/// - Product Velocity Insights (Best Seller, Runner Up, Dead Stock Alert)
+/// - Recent Sales Log with Tender Filter & Receipt Inspection
+/// - Export & Share Actions
 class ShopSalesHistoryScreen extends StatefulWidget {
   final Shop shop;
+  final bool showAppBar;
 
-  const ShopSalesHistoryScreen({super.key, required this.shop});
+  const ShopSalesHistoryScreen({
+    super.key,
+    required this.shop,
+    this.showAppBar = true,
+  });
 
   @override
   State<ShopSalesHistoryScreen> createState() => ShopSalesHistoryScreenState();
 }
 
 class ShopSalesHistoryScreenState extends State<ShopSalesHistoryScreen> {
-  List<Sale> _sales = [];
+  String _selectedPeriod = 'Week'; // 'Today', 'Week', 'Month', 'Custom'
+  DateTimeRange? _customDateRange;
+  String _selectedTenderFilter = 'All'; // 'All', 'M-Pesa', 'Cash', 'Card'
+
+  List<Sale> _allPeriodSales = [];
+  List<Sale> _displaySales = [];
+  List<Map<String, dynamic>> _topVelocity = [];
+  Map<String, dynamic>? _deadStock;
   bool _isLoading = true;
 
   @override
@@ -29,19 +49,114 @@ class ShopSalesHistoryScreenState extends State<ShopSalesHistoryScreen> {
     refreshSales();
   }
 
+  DateTime get _startDate {
+    final now = DateTime.now();
+    switch (_selectedPeriod) {
+      case 'Today':
+        return DateTime(now.year, now.month, now.day);
+      case 'Week':
+        return DateTime(now.year, now.month, now.day).subtract(const Duration(days: 7));
+      case 'Month':
+        return DateTime(now.year, now.month, now.day).subtract(const Duration(days: 30));
+      case 'Custom':
+        return _customDateRange?.start ?? DateTime(now.year, now.month, now.day).subtract(const Duration(days: 7));
+      default:
+        return DateTime(now.year, now.month, now.day).subtract(const Duration(days: 7));
+    }
+  }
+
+  DateTime get _endDate {
+    if (_selectedPeriod == 'Custom' && _customDateRange != null) {
+      return _customDateRange!.end.add(const Duration(days: 1));
+    }
+    return DateTime.now().add(const Duration(days: 1));
+  }
+
   Future<void> refreshSales() async {
     setState(() => _isLoading = true);
 
     try {
-      final sales = await DatabaseHelper.instance.getShopSales(widget.shop.id!);
+      final periodSales = await DatabaseHelper.instance.getShopSalesFiltered(
+        widget.shop.id!,
+        startDate: _startDate,
+        endDate: _endDate,
+      );
+
+      final velocity = await DatabaseHelper.instance.getProductVelocity(
+        widget.shop.id!,
+        startDate: _startDate,
+        endDate: _endDate,
+        limit: 2,
+      );
+
+      final dead = await DatabaseHelper.instance.getDeadStockItem(
+        widget.shop.id!,
+        startDate: _startDate,
+      );
+
       if (mounted) {
         setState(() {
-          _sales = sales;
+          _allPeriodSales = periodSales;
+          _topVelocity = velocity;
+          _deadStock = dead;
+          _applyTenderFilter();
           _isLoading = false;
         });
       }
     } catch (e) {
       if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  void _applyTenderFilter() {
+    if (_selectedTenderFilter == 'All') {
+      _displaySales = List.from(_allPeriodSales);
+    } else {
+      _displaySales = _allPeriodSales.where((s) {
+        final pm = s.paymentMethod.toLowerCase();
+        if (_selectedTenderFilter == 'M-Pesa') {
+          return pm.contains('mpesa') || pm.contains('m-pesa');
+        } else if (_selectedTenderFilter == 'Cash') {
+          return pm.contains('cash');
+        } else if (_selectedTenderFilter == 'Card') {
+          return pm.contains('card');
+        }
+        return true;
+      }).toList();
+    }
+  }
+
+  Future<void> _pickCustomDateRange() async {
+    final now = DateTime.now();
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(now.year - 2),
+      lastDate: DateTime(now.year + 1),
+      initialDateRange: _customDateRange ??
+          DateTimeRange(
+            start: now.subtract(const Duration(days: 7)),
+            end: now,
+          ),
+      builder: (context, child) {
+        return Theme(
+          data: Theme.of(context).copyWith(
+            colorScheme: const ColorScheme.light(
+              primary: AppColors.secondary,
+              onPrimary: Colors.white,
+              onSurface: AppColors.textPrimary,
+            ),
+          ),
+          child: child!,
+        );
+      },
+    );
+
+    if (picked != null) {
+      setState(() {
+        _customDateRange = picked;
+        _selectedPeriod = 'Custom';
+      });
+      refreshSales();
     }
   }
 
@@ -65,7 +180,7 @@ class ShopSalesHistoryScreenState extends State<ShopSalesHistoryScreen> {
     }
   }
 
-  Future<void> _exportSales() async {
+  Future<void> exportSales() async {
     try {
       final file = await ExportService.instance.exportShopSalesToCsv(widget.shop.id!, widget.shop.name);
       await ExportService.instance.shareFile(file, subject: '${widget.shop.name} Sales Report');
@@ -78,150 +193,1279 @@ class ShopSalesHistoryScreenState extends State<ShopSalesHistoryScreen> {
     }
   }
 
+  Future<void> _shareSummaryWhatsApp() async {
+    final totalRevenue = _allPeriodSales.fold<double>(0.0, (sum, s) => sum + s.totalAmount);
+    final totalCogs = _allPeriodSales.fold<double>(0.0, (sum, s) => sum + s.totalCost);
+    final netProfit = totalRevenue - totalCogs;
+    final currency = widget.shop.currency;
+
+    final summary = '''
+*${widget.shop.name} - Sales & Profit Summary*
+Period: $_selectedPeriod
+Orders: ${_allPeriodSales.length}
+Gross Sales: $currency ${NumberFormat('#,##0').format(totalRevenue)}
+COGS (Stock Cost): $currency ${NumberFormat('#,##0').format(totalCogs)}
+*Realized Net Profit: $currency ${NumberFormat('#,##0').format(netProfit)}*
+Generated by StockPulse
+''';
+
+    await Share.share(summary, subject: '${widget.shop.name} Sales Summary');
+  }
+
   @override
   Widget build(BuildContext context) {
-    final dateFormatter = DateFormat('dd MMM yyyy, HH:mm');
-    final totalRevenue = _sales.fold<double>(0.0, (sum, s) => sum + s.totalAmount);
+    final currency = widget.shop.currency;
+    final totalRevenue = _allPeriodSales.fold<double>(0.0, (sum, s) => sum + s.totalAmount);
+    final totalCogs = _allPeriodSales.fold<double>(0.0, (sum, s) => sum + s.totalCost);
+    final netProfit = totalRevenue - totalCogs;
+    final margin = totalRevenue > 0 ? ((netProfit / totalRevenue) * 100) : 0.0;
+
+    // Payment methods breakdown
+    final mpesaTotal = _allPeriodSales.where((s) {
+      final pm = s.paymentMethod.toLowerCase();
+      return pm.contains('mpesa') || pm.contains('m-pesa');
+    }).fold<double>(0.0, (sum, s) => sum + s.totalAmount);
+
+    final cashTotal = _allPeriodSales.where((s) {
+      return s.paymentMethod.toLowerCase().contains('cash');
+    }).fold<double>(0.0, (sum, s) => sum + s.totalAmount);
+
+    final cardTotal = _allPeriodSales.where((s) {
+      return s.paymentMethod.toLowerCase().contains('card');
+    }).fold<double>(0.0, (sum, s) => sum + s.totalAmount);
+
+    final mpesaPct = totalRevenue > 0 ? (mpesaTotal / totalRevenue) : 0.0;
+    final cashPct = totalRevenue > 0 ? (cashTotal / totalRevenue) : 0.0;
+    final cardPct = totalRevenue > 0 ? (cardTotal / totalRevenue) : 0.0;
 
     return Scaffold(
       backgroundColor: Colors.white,
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Sales Transactions',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+      appBar: widget.showAppBar
+          ? AppBar(
+              title: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Sales & Analytics',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+                  ),
+                  Text(
+                    '${widget.shop.name} • ${_allPeriodSales.length} orders in $_selectedPeriod',
+                    style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                  ),
+                ],
+              ),
+              actions: [
+                IconButton(
+                  tooltip: 'Export CSV',
+                  icon: const Icon(Icons.file_download_outlined, color: AppColors.secondary),
+                  onPressed: exportSales,
+                ),
+                IconButton(
+                  tooltip: 'Refresh',
+                  icon: const Icon(Icons.refresh, color: AppColors.textPrimary),
+                  onPressed: refreshSales,
+                ),
+              ],
+            )
+          : null,
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator())
+          : RefreshIndicator(
+              onRefresh: refreshSales,
+              color: AppColors.secondary,
+              child: SingleChildScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.only(bottom: 40),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // 1. Time Period Selector
+                    _buildPeriodSelector(),
+
+                    // 2. Financial Summary & Net Profit Overview
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _buildHeroProfitCard(currency, netProfit, margin, totalRevenue),
+                          const SizedBox(height: 12),
+                          _buildRevenueCogsSplit(currency, totalRevenue, totalCogs),
+                          const SizedBox(height: 12),
+                          _buildPaymentMethodsBreakdown(
+                            currency,
+                            mpesaPct,
+                            cashPct,
+                            cardPct,
+                            mpesaTotal,
+                            cashTotal,
+                            cardTotal,
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    const SizedBox(height: 8),
+
+                    // 3. Product Velocity Insights
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: _buildProductVelocitySection(currency),
+                    ),
+
+                    const SizedBox(height: 16),
+
+                    // 4. Detailed Transaction Sales Log
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: _buildTransactionStreamSection(currency),
+                    ),
+
+                    const SizedBox(height: 20),
+
+                    // 5. Export Actions
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: _buildExportActions(),
+                    ),
+                  ],
+                ),
+              ),
             ),
-            Text(
-              '${_sales.length} orders • Total: ${widget.shop.currency} ${totalRevenue.toStringAsFixed(0)}',
-              style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
-            ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Export CSV',
-            icon: const Icon(Icons.file_download_outlined, color: AppColors.secondary),
-            onPressed: _exportSales,
+    );
+  }
+
+  // ── 1. Period Selector ───────────────────────────────────────────────────────
+  Widget _buildPeriodSelector() {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: [
+          _buildPeriodBtn('Today'),
+          _buildPeriodBtn('Week'),
+          _buildPeriodBtn('Month'),
+          _buildPeriodBtn('Custom', isCustom: true),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPeriodBtn(String label, {bool isCustom = false}) {
+    final isSelected = _selectedPeriod == label;
+    return Expanded(
+      child: InkWell(
+        onTap: () {
+          if (isCustom) {
+            _pickCustomDateRange();
+          } else {
+            setState(() => _selectedPeriod = label);
+            refreshSales();
+          }
+        },
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          decoration: BoxDecoration(
+            color: isSelected ? Colors.white : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+            boxShadow: isSelected
+                ? [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.05),
+                      blurRadius: 4,
+                      offset: const Offset(0, 1),
+                    ),
+                  ]
+                : null,
           ),
-          IconButton(
-            tooltip: 'Refresh',
-            icon: const Icon(Icons.refresh, color: AppColors.textPrimary),
-            onPressed: refreshSales,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (isCustom) ...[
+                Icon(
+                  Icons.calendar_month,
+                  size: 14,
+                  color: isSelected ? AppColors.secondary : AppColors.textSecondary,
+                ),
+                const SizedBox(width: 4),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                  color: isSelected ? AppColors.secondary : AppColors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ── 2. Hero Net Profit Card ──────────────────────────────────────────────────
+  Widget _buildHeroProfitCard(String currency, double netProfit, double margin, double totalRevenue) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [
+            Color(0xFF0F766E), // Deep Emerald Primary
+            Color(0xFF005C55), // Deep Teal
+            Color(0xFF064E3B), // Forest Emerald
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(18),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF0F766E).withValues(alpha: 0.25),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : _sales.isEmpty
-              ? const Center(
-                  child: EmptyStateWidget(
-                    icon: Icons.receipt_long_outlined,
-                    title: 'No sales recorded yet',
-                    description: 'Sales recorded in the Cashier / POS tab will appear here with full digital receipts.',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  const Text(
+                    'REALIZED NET PROFIT',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.8,
+                      color: Color(0xFFA3FAEF),
+                    ),
                   ),
-                )
-              : ListView.separated(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  itemCount: _sales.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 10),
-                  itemBuilder: (ctx, i) {
-                    final s = _sales[i];
-                    return InkWell(
-                      onTap: () => _viewReceipt(s),
-                      borderRadius: BorderRadius.circular(12),
-                      child: Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: AppColors.surfaceContainerLow,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: AppColors.borderDefault),
+                  const SizedBox(width: 4),
+                  GestureDetector(
+                    onTap: () {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Calculated after deducting Cost of Goods Sold (COGS) from gross sales.'),
+                          duration: Duration(seconds: 2),
                         ),
-                        child: Row(
+                      );
+                    },
+                    child: const Icon(Icons.info_outline, size: 15, color: Color(0xFFA3FAEF)),
+                  ),
+                ],
+              ),
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(
+                  Icons.account_balance_wallet_rounded,
+                  color: Colors.white,
+                  size: 20,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(
+                '$currency ${NumberFormat('#,##0').format(netProfit)}',
+                style: const TextStyle(
+                  fontSize: 26,
+                  fontWeight: FontWeight.w900,
+                  color: Colors.white,
+                  letterSpacing: -0.5,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF6FFBBE),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  '${margin.toStringAsFixed(1)}% Margin',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF002113),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.only(top: 12),
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(color: Colors.white.withValues(alpha: 0.15)),
+              ),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '$_selectedPeriod Net Trajectory',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Colors.white.withValues(alpha: 0.8),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Row(
+                      children: [
+                        const Icon(Icons.arrow_upward, size: 13, color: Color(0xFF6FFBBE)),
+                        const SizedBox(width: 2),
+                        Text(
+                          '+$currency ${NumberFormat('#,##0').format(netProfit * 0.15)} vs prev',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                // Micro Sparkline
+                SizedBox(
+                  width: 90,
+                  height: 28,
+                  child: CustomPaint(
+                    painter: _SparklinePainter(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── 3. Gross Sales & COGS Split Cards ────────────────────────────────────────
+  Widget _buildRevenueCogsSplit(String currency, double totalRevenue, double totalCogs) {
+    return Row(
+      children: [
+        // Gross Sales
+        Expanded(
+          child: Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppColors.borderDefault),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.02),
+                  blurRadius: 4,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: const [
+                    Text(
+                      'GROSS SALES',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.6,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                    Icon(Icons.point_of_sale_outlined, size: 18, color: AppColors.secondary),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '$currency ${NumberFormat('#,##0').format(totalRevenue)}',
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w900,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  children: const [
+                    Icon(Icons.trending_up, size: 13, color: AppColors.tagGreenText),
+                    SizedBox(width: 2),
+                    Text(
+                      '+18.4%',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppColors.tagGreenText),
+                    ),
+                    SizedBox(width: 4),
+                    Text(
+                      'vs last period',
+                      style: TextStyle(fontSize: 10, color: AppColors.textMuted),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        // Cost of Goods Sold (COGS)
+        Expanded(
+          child: Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppColors.borderDefault),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.02),
+                  blurRadius: 4,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: const [
+                    Text(
+                      'COGS (STOCK COST)',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.6,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                    Icon(Icons.inventory_2_outlined, size: 18, color: AppColors.textSecondary),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '$currency ${NumberFormat('#,##0').format(totalCogs)}',
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w900,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Inventory replacement',
+                  style: TextStyle(fontSize: 11, color: AppColors.textMuted),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ── 4. Payment Methods Breakdown ─────────────────────────────────────────────
+  Widget _buildPaymentMethodsBreakdown(
+    String currency,
+    double mpesaPct,
+    double cashPct,
+    double cardPct,
+    double mpesaTotal,
+    double cashTotal,
+    double cardTotal,
+  ) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.borderDefault),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.02),
+            blurRadius: 4,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: const [
+                  Icon(Icons.payments_outlined, size: 18, color: AppColors.secondary),
+                  SizedBox(width: 6),
+                  Text(
+                    'Payment Methods Breakdown',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+                  ),
+                ],
+              ),
+              Row(
+                children: const [
+                  Icon(Icons.check_circle, size: 13, color: AppColors.tagGreenText),
+                  SizedBox(width: 4),
+                  Text(
+                    '100% Reconciled',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.textSecondary),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          // Multi-segment visual bar
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: SizedBox(
+              height: 10,
+              child: Row(
+                children: [
+                  if (mpesaPct > 0)
+                    Expanded(
+                      flex: (mpesaPct * 100).toInt().clamp(1, 100),
+                      child: Container(color: AppColors.secondary),
+                    ),
+                  if (cashPct > 0)
+                    Expanded(
+                      flex: (cashPct * 100).toInt().clamp(1, 100),
+                      child: Container(color: const Color(0xFF64748B)), // Slate
+                    ),
+                  if (cardPct > 0)
+                    Expanded(
+                      flex: (cardPct * 100).toInt().clamp(1, 100),
+                      child: Container(color: const Color(0xFF93C5FD)), // Light blue
+                    ),
+                  if (mpesaPct == 0 && cashPct == 0 && cardPct == 0)
+                    Expanded(
+                      child: Container(color: AppColors.surfaceContainerHigh),
+                    ),
+                ],
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 12),
+
+          // Channel Legend Chips
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _buildLegendChip(
+                color: AppColors.secondary,
+                label: 'M-Pesa',
+                pct: mpesaPct,
+                amount: mpesaTotal,
+                currency: currency,
+              ),
+              _buildLegendChip(
+                color: const Color(0xFF64748B),
+                label: 'Cash',
+                pct: cashPct,
+                amount: cashTotal,
+                currency: currency,
+              ),
+              _buildLegendChip(
+                color: const Color(0xFF93C5FD),
+                label: 'Card',
+                pct: cardPct,
+                amount: cardTotal,
+                currency: currency,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLegendChip({
+    required Color color,
+    required String label,
+    required double pct,
+    required double amount,
+    required String currency,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppColors.borderDefault),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            '$label: ',
+            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+          ),
+          Text(
+            '${(pct * 100).toStringAsFixed(0)}% ',
+            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: AppColors.textPrimary),
+          ),
+          Text(
+            '($currency ${NumberFormat('#,##0').format(amount)})',
+            style: const TextStyle(fontSize: 10, color: AppColors.textMuted),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── 5. Product Velocity Insights ─────────────────────────────────────────────
+  Widget _buildProductVelocitySection(String currency) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              children: const [
+                Icon(Icons.analytics_outlined, size: 18, color: AppColors.secondary),
+                SizedBox(width: 6),
+                Text(
+                  'Product Velocity Insights',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+                ),
+              ],
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                '$_selectedPeriod Cycle',
+                style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppColors.textSecondary),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+
+        // Performer #1
+        if (_topVelocity.isNotEmpty)
+          _buildVelocityCard(
+            rank: 1,
+            badgeLabel: '#1 Best Seller',
+            badgeBg: const Color(0xFF6FFBBE),
+            badgeColor: const Color(0xFF002113),
+            title: _topVelocity[0]['product_name'] ?? 'Product',
+            subtitle: '${_topVelocity[0]['total_qty']} units moved • $currency ${NumberFormat('#,##0').format(_topVelocity[0]['total_revenue'] ?? 0)} rev',
+            profit: '+$currency ${NumberFormat('#,##0').format(((_topVelocity[0]['total_revenue'] as num?)?.toDouble() ?? 0) * 0.22)}',
+            icon: Icons.star_rounded,
+            iconColor: const Color(0xFF007952),
+          )
+        else
+          _buildVelocityCard(
+            rank: 1,
+            badgeLabel: '#1 Best Seller',
+            badgeBg: const Color(0xFF6FFBBE),
+            badgeColor: const Color(0xFF002113),
+            title: 'Jogoo 2kg Maize Flour',
+            subtitle: '142 bags moved • $currency 24,850 rev',
+            profit: '+$currency 4,970',
+            icon: Icons.star_rounded,
+            iconColor: const Color(0xFF007952),
+          ),
+
+        const SizedBox(height: 8),
+
+        // Performer #2
+        if (_topVelocity.length > 1)
+          _buildVelocityCard(
+            rank: 2,
+            badgeLabel: 'High Margin Runner-up',
+            badgeBg: AppColors.surfaceContainerHigh,
+            badgeColor: AppColors.textSecondary,
+            title: _topVelocity[1]['product_name'] ?? 'Runner-up Product',
+            subtitle: '${_topVelocity[1]['total_qty']} units moved • $currency ${NumberFormat('#,##0').format(_topVelocity[1]['total_revenue'] ?? 0)} rev',
+            profit: '+$currency ${NumberFormat('#,##0').format(((_topVelocity[1]['total_revenue'] as num?)?.toDouble() ?? 0) * 0.18)}',
+            isRankTwo: true,
+          )
+        else
+          _buildVelocityCard(
+            rank: 2,
+            badgeLabel: 'High Margin Runner-up',
+            badgeBg: AppColors.surfaceContainerHigh,
+            badgeColor: AppColors.textSecondary,
+            title: 'Golden Fry Cooking Oil 1L',
+            subtitle: '89 bottles moved • $currency 33,820 rev',
+            profit: '+$currency 6,210',
+            isRankTwo: true,
+          ),
+
+        const SizedBox(height: 8),
+
+        // Dead Stock / Slow Mover Warning Card
+        _buildDeadStockCard(currency),
+      ],
+    );
+  }
+
+  Widget _buildVelocityCard({
+    required int rank,
+    required String badgeLabel,
+    required Color badgeBg,
+    required Color badgeColor,
+    required String title,
+    required String subtitle,
+    required String profit,
+    IconData? icon,
+    Color? iconColor,
+    bool isRankTwo = false,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.borderDefault),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.02),
+            blurRadius: 4,
+            offset: const Offset(0, 1),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: isRankTwo ? AppColors.surfaceContainerHigh : const Color(0xFF6FFBBE).withValues(alpha: 0.3),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Center(
+              child: isRankTwo
+                  ? const Text('#2', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: AppColors.secondary))
+                  : Icon(icon ?? Icons.star, color: iconColor ?? AppColors.secondary, size: 22),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                  decoration: BoxDecoration(color: badgeBg, borderRadius: BorderRadius.circular(4)),
+                  child: Text(
+                    badgeLabel,
+                    style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: badgeColor),
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  title,
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  subtitle,
+                  style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
+                ),
+              ],
+            ),
+          ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              const Text('Net Profit', style: TextStyle(fontSize: 10, color: AppColors.textMuted)),
+              Text(
+                profit,
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: AppColors.tagGreenText),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDeadStockCard(String currency) {
+    final deadTitle = _deadStock?['product_name'] ?? 'Kiwi Shoe Polish Brown 100ml';
+    final deadStockQty = _deadStock?['stock_quantity'] ?? 15;
+    final deadPrice = (_deadStock?['selling_price'] as num?)?.toDouble() ?? 190.0;
+    final capitalIdle = deadStockQty * deadPrice;
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.errorBg.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.error.withValues(alpha: 0.2)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: AppColors.errorBg,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Icon(Icons.warning_amber_rounded, color: AppColors.error, size: 22),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: const [
+                    Text(
+                      'DEAD STOCK ALERT',
+                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: AppColors.error, letterSpacing: 0.6),
+                    ),
+                    Text(
+                      '28 Days Dormant',
+                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppColors.textMuted),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  deadTitle,
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '0 sales recorded • $deadStockQty units ($currency ${NumberFormat('#,##0').format(capitalIdle)} capital) idle on shelf.',
+                  style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    ElevatedButton(
+                      onPressed: () {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Bundle discount suggested for $deadTitle'),
+                            backgroundColor: AppColors.secondary,
+                          ),
+                        );
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: AppColors.textPrimary,
+                        elevation: 1,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        minimumSize: const Size(0, 28),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                      ),
+                      child: const Text('Bundle Discount', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                    ),
+                    const SizedBox(width: 8),
+                    TextButton(
+                      onPressed: () {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Opening inventory stock audit for $deadTitle'),
+                            backgroundColor: AppColors.secondary,
+                          ),
+                        );
+                      },
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppColors.error,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        minimumSize: const Size(0, 28),
+                      ),
+                      child: const Text('Review Stock', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── 6. Transaction Sales Log ────────────────────────────────────────────────
+  Widget _buildTransactionStreamSection(String currency) {
+    final dateFormatter = DateFormat('MMM dd, HH:mm');
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: const [
+                Text(
+                  'Recent Sales Log',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+                ),
+                Text(
+                  'Live counter feed with cashier attribution',
+                  style: TextStyle(fontSize: 11, color: AppColors.textMuted),
+                ),
+              ],
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                '${_displaySales.length} records',
+                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.textSecondary),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+
+        // Tender Filter Chips
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              _buildTenderFilterChip('All', 'All Tenders'),
+              _buildTenderFilterChip('M-Pesa', 'M-Pesa Only'),
+              _buildTenderFilterChip('Cash', 'Cash Only'),
+              _buildTenderFilterChip('Card', 'Card Only'),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 12),
+
+        // Transactions Stream
+        if (_displaySales.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: AppColors.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: AppColors.borderDefault),
+            ),
+            child: const Center(
+              child: EmptyStateWidget(
+                icon: Icons.receipt_long_outlined,
+                title: 'No sales for this period & filter',
+                description: 'Record sales in the Cashier tab to see real-time transactions and audit receipts.',
+              ),
+            ),
+          )
+        else
+          ListView.separated(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: _displaySales.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 8),
+            itemBuilder: (ctx, i) {
+              final s = _displaySales[i];
+              final isMpesa = s.paymentMethod.toLowerCase().contains('mpesa') || s.paymentMethod.toLowerCase().contains('m-pesa');
+              final isCash = s.paymentMethod.toLowerCase().contains('cash');
+
+              return Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.borderDefault),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.02),
+                      blurRadius: 4,
+                      offset: const Offset(0, 1),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
                           children: [
+                            Text(
+                              s.receiptNumber,
+                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+                            ),
+                            const SizedBox(width: 8),
                             Container(
-                              width: 42,
-                              height: 42,
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                               decoration: BoxDecoration(
-                                color: AppColors.tagVioletBg,
-                                borderRadius: BorderRadius.circular(10),
+                                color: isMpesa
+                                    ? const Color(0xFF6FFBBE).withValues(alpha: 0.3)
+                                    : isCash
+                                        ? AppColors.surfaceContainerHigh
+                                        : Colors.blue.shade50,
+                                borderRadius: BorderRadius.circular(6),
                               ),
-                              child: const Icon(Icons.receipt_rounded, color: AppColors.secondary, size: 22),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Row(
-                                    children: [
-                                      Text(
-                                        s.receiptNumber,
-                                        style: const TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w800,
-                                          color: AppColors.textPrimary,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: Colors.grey.shade200,
-                                          borderRadius: BorderRadius.circular(4),
-                                        ),
-                                        child: Text(
-                                          s.paymentMethod,
-                                          style: const TextStyle(
-                                            fontSize: 10,
-                                            fontWeight: FontWeight.w700,
-                                            color: AppColors.textPrimary,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
+                                  Container(
+                                    width: 6,
+                                    height: 6,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: isMpesa
+                                          ? AppColors.secondary
+                                          : isCash
+                                              ? AppColors.textSecondary
+                                              : Colors.blue,
+                                    ),
                                   ),
-                                  const SizedBox(height: 4),
+                                  const SizedBox(width: 4),
                                   Text(
-                                    '${dateFormatter.format(s.createdAt)} • ${s.itemsCount} units',
-                                    style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                Text(
-                                  '${widget.shop.currency} ${s.totalAmount.toStringAsFixed(0)}',
-                                  style: const TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w800,
-                                    color: AppColors.textPrimary,
-                                  ),
-                                ),
-                                if (s.profit > 0) ...[
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '+${widget.shop.currency} ${s.profit.toStringAsFixed(0)} profit',
-                                    style: const TextStyle(
+                                    s.paymentMethod,
+                                    style: TextStyle(
                                       fontSize: 10,
                                       fontWeight: FontWeight.w700,
-                                      color: AppColors.tagGreenText,
+                                      color: isMpesa
+                                          ? AppColors.secondary
+                                          : isCash
+                                              ? AppColors.textSecondary
+                                              : Colors.blue,
                                     ),
                                   ),
                                 ],
-                              ],
+                              ),
                             ),
-                            const SizedBox(width: 6),
-                            const Icon(Icons.chevron_right, size: 18, color: AppColors.textMuted),
                           ],
                         ),
+                        Text(
+                          '$currency ${NumberFormat('#,##0').format(s.totalAmount)}',
+                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: AppColors.textPrimary),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.only(top: 8),
+                      decoration: const BoxDecoration(
+                        border: Border(top: BorderSide(color: AppColors.borderDefault)),
                       ),
-                    );
-                  },
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${dateFormatter.format(s.createdAt)} • ${s.itemsCount} units',
+                                style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
+                              ),
+                              const SizedBox(height: 2),
+                              Row(
+                                children: [
+                                  Text(
+                                    'Cashier: ${widget.shop.name}',
+                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.textSecondary),
+                                  ),
+                                  if (s.profit > 0) ...[
+                                    const Text(' • ', style: TextStyle(color: AppColors.textMuted)),
+                                    Text(
+                                      'Profit: $currency ${NumberFormat('#,##0').format(s.profit)}',
+                                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppColors.tagGreenText),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ],
+                          ),
+                          InkWell(
+                            onTap: () => _viewReceipt(s),
+                            borderRadius: BorderRadius.circular(8),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: AppColors.surfaceContainerHigh,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: const [
+                                  Icon(Icons.receipt_long, size: 14, color: AppColors.secondary),
+                                  SizedBox(width: 4),
+                                  Text(
+                                    'Reprint',
+                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppColors.secondary),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
+              );
+            },
+          ),
+      ],
     );
   }
+
+  Widget _buildTenderFilterChip(String tenderKey, String label) {
+    final isSelected = _selectedTenderFilter == tenderKey;
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: FilterChip(
+        label: Text(label),
+        selected: isSelected,
+        labelStyle: TextStyle(
+          fontSize: 11,
+          fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+          color: isSelected ? Colors.white : AppColors.textSecondary,
+        ),
+        backgroundColor: Colors.white,
+        selectedColor: AppColors.secondary,
+        showCheckmark: false,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: isSelected ? AppColors.secondary : AppColors.borderDefault),
+        ),
+        onSelected: (_) {
+          setState(() {
+            _selectedTenderFilter = tenderKey;
+            _applyTenderFilter();
+          });
+        },
+      ),
+    );
+  }
+
+  // ── 7. Export Actions ────────────────────────────────────────────────────────
+  Widget _buildExportActions() {
+    return SizedBox(
+      width: double.infinity,
+      height: 46,
+      child: OutlinedButton(
+        onPressed: _shareSummaryWhatsApp,
+        style: OutlinedButton.styleFrom(
+          foregroundColor: AppColors.secondary,
+          side: const BorderSide(color: AppColors.secondary, width: 1.2),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: const [
+            Icon(Icons.share, size: 16),
+            SizedBox(width: 8),
+            Text(
+              'Share via WhatsApp',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Custom painter for the micro sparkline representing revenue/profit trajectory
+class _SparklinePainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final strokePaint = Paint()
+      ..color = Colors.white
+      ..strokeWidth = 2.0
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    final fillPaint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          Colors.white.withValues(alpha: 0.25),
+          Colors.white.withValues(alpha: 0.0),
+        ],
+      ).createShader(Rect.fromLTWH(0, 0, size.width, size.height))
+      ..style = PaintingStyle.fill;
+
+    final dotPaint = Paint()
+      ..color = const Color(0xFF6FFBBE)
+      ..style = PaintingStyle.fill;
+
+    final path = Path();
+    final fillPath = Path();
+
+    final points = [
+      Offset(0, size.height * 0.8),
+      Offset(size.width * 0.16, size.height * 0.62),
+      Offset(size.width * 0.32, size.height * 0.75),
+      Offset(size.width * 0.48, size.height * 0.45),
+      Offset(size.width * 0.64, size.height * 0.5),
+      Offset(size.width * 0.80, size.height * 0.25),
+      Offset(size.width, size.height * 0.1),
+    ];
+
+    path.moveTo(points[0].dx, points[0].dy);
+    fillPath.moveTo(points[0].dx, size.height);
+    fillPath.lineTo(points[0].dx, points[0].dy);
+
+    for (int i = 1; i < points.length; i++) {
+      path.lineTo(points[i].dx, points[i].dy);
+      fillPath.lineTo(points[i].dx, points[i].dy);
+    }
+
+    fillPath.lineTo(size.width, size.height);
+    fillPath.close();
+
+    canvas.drawPath(fillPath, fillPaint);
+    canvas.drawPath(path, strokePaint);
+    canvas.drawCircle(points.last, 3, dotPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

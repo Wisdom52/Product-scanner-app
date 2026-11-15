@@ -3,17 +3,25 @@ import 'package:flutter/material.dart';
 /// App color palette — strict role-based design system.
 /// Admin = Coral (#FF6B4A), Shop = Indigo (#4648D4)
 class AppColors {
+  // ── StockPulse Design System (DESIGN.md) ──────────────────────────────────
+  static const Color emeraldPrimary     = Color(0xFF0F766E); // Deep Emerald Primary
+  static const Color emeraldDark        = Color(0xFF005C55); // Deep Teal
+  static const Color mintAccent         = Color(0xFF14B8A6); // Mint Accent
+  static const Color onPrimaryContainer = Color(0xFFA3FAEF); // Mint Light
+  static const Color slateCharcoal      = Color(0xFF0F172A);
+  static const Color slateBorder        = Color(0xFFCBD5E1);
+
   // ── Admin (Coral) Brand ──────────────────────────────────────────────────
   static const Color adminPrimary = Color(0xFFFF6B4A);
   static const Color adminDark    = Color(0xFFD94E2E);
   static const Color adminBg      = Color(0xFFFFF5F3);
   static const Color adminBgLight = Color(0xFFFFF1EE);
 
-  // ── Shop (Indigo) Brand ──────────────────────────────────────────────────
-  static const Color shopPrimary  = Color(0xFF4648D4);
-  static const Color shopDark     = Color(0xFF3234B2);
-  static const Color shopBg       = Color(0xFFF0F0FF);
-  static const Color shopBgLight  = Color(0xFFEEEEFF);
+  // ── Shop (StockPulse Deep Emerald) Brand ─────────────────────────────────
+  static const Color shopPrimary  = emeraldPrimary; // Color(0xFF0F766E)
+  static const Color shopDark     = emeraldDark;    // Color(0xFF005C55)
+  static const Color shopBg       = Color(0xFFF0FDFA);
+  static const Color shopBgLight  = Color(0xFFE6FFFA);
 
   // ── Semantic alias (defaults to admin, overridden per-role) ─────────────
   static const Color primary           = adminPrimary;
