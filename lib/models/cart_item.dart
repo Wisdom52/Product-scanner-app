@@ -10,7 +10,7 @@ class CartItem {
     this.quantity = 1,
   });
 
-  double get subtotal => shopItem.sellingPrice * quantity;
+  double get subtotal => shopItem.effectivePrice * quantity;
   double get totalCost => shopItem.costPrice * quantity;
 }
 

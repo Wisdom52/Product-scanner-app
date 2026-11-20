@@ -1,19 +1,21 @@
-# Product Scanner & Database Management App (StockPulse)
+# StockPulse — Product Scanner & Retail Management App
 
-An offline-first Android mobile application built with **Flutter**, **Dart**, **SQLite (sqflite)**, and **`mobile_scanner`** for two distinct user roles: **Administrators** who manage the master FMCG product catalog, and **Shop Owners / Merchants** who run their shop inventory, POS cashier, sales tracking, and financial analytics — all referencing the central SQLite database without filling in product details manually.
+An offline-first Android mobile application built with **Flutter**, **Dart**, **SQLite (sqflite)**, and **`mobile_scanner`** for two distinct user roles: **Administrators** who manage the master FMCG product catalog, and **Shop Owners / Merchants** who run their shop inventory, POS cashier, sales tracking, expense management, customer credit/debts, and financial analytics — all referencing the central SQLite database without filling in product details manually.
 
-Styled with the **StockPulse Design System** (Deep Emerald `#0F766E`, Mint Accent `#14B8A6`, and Slate Charcoal `#0F172A`) for fast, high-contrast, sunlight-legible retail operations. Full design system specification is documented in [ScannerDesign.md](file:///c:/Users/Admin/Documents/PROJECTS/Product-Scanner-App/ScannerDesign.md).
+Styled with the **StockPulse Design System** (Deep Emerald `#0F766E`, Mint Accent `#14B8A6`, and Slate Charcoal `#0F172A`) for fast, high-contrast, sunlight-legible retail operations. Full design system specification is documented in [`ScannerDesign.md`](ScannerDesign.md).
 
 ---
 
-## 🧭 Dual Role Architecture
+## 🧭 Dual-Role Architecture
 
 | Role | Access | Key Capability |
 |---|---|---|
-| **Administrator** | Master Catalog + All Shops | Scan & register new barcodes; manage FMCG catalog; oversee registered shops; CSV/JSON bulk import |
-| **Shop Owner / Merchant** | Their Shop Workspace | Scanner references SQLite catalog only; set custom shop prices & stock; run POS cashier; inspect profit analytics |
+| **Administrator** | Master Catalog + All Shops | Scan & register new barcodes; manage FMCG catalog; oversee registered shops; CSV/JSON bulk import; data backup & export |
+| **Shop Owner / Merchant** | Their Shop Workspace | Scanner references SQLite catalog only; set custom shop prices, offers & discounts; run POS cashier; manage expenses & customer debts; inspect profit analytics |
 
-Switch between roles via the **Authentication Gateway** / **Shop Portal** banner on the Admin Dashboard or via the role switcher in the drawer/app bar.
+Each role has its **own segregated authentication**:
+- **Administrator** — PIN-based login via the dedicated Admin Login Screen.
+- **Shop Owner** — Shop account selection and PIN/email login via the Shop Portal.
 
 > **Core Shop Rule**: Shop owners never need to type in master product details (name, brand, category, unit size). Their barcode scanner automatically references the central SQLite master catalog. If a barcode is unlisted, they are guided to request catalog registration from the Administrator.
 
@@ -24,7 +26,7 @@ Switch between roles via the **Authentication Gateway** / **Shop Portal** banner
 The Shop Owner interface is structured around 4 dedicated operational tabs:
 
 ```
-[Overview] ──── [Cashier] ──── [Inventory] ──── [Sales]
+[Overview] ──── [Cashier] ──── [Inventory] ──── [Analytics]
 ```
 
 ### 1. Overview Dashboard (`ShopDashboardScreen`)
@@ -38,10 +40,11 @@ The Shop Owner interface is structured around 4 dedicated operational tabs:
 - **Persistent Floating Barcode Scanner Modal**: A camera popup that occupies the top viewport area while keeping the cart visible below. Remains persistent for rapid, continuous scanning across multiple products.
 - **Interactive Cart**:
   - Quantity increment / decrement steppers.
-  - Subtotal calculation per item.
+  - Subtotal calculation per item (applies active offer/discount price automatically).
   - Individual item delete option to remove items from the current cart.
 - **Checkout Modal**:
   - Payment tenders: **Cash**, **M-Pesa**, and **Card**.
+  - **Credit / Debt Option**: Record sale on credit with customer name, phone, and optional due date — creates a tracked `CustomerDebt` entry.
   - Cash mode: Real-time change calculator with quick tender denomination shortcuts.
   - Deep Emerald **"Confirm Sale & Deduct Stock"** button.
 - **Atomic POS Transactions**: Single atomic SQLite transaction records the sale header, line items, and deducts the inventory stock simultaneously.
@@ -53,8 +56,13 @@ The Shop Owner interface is structured around 4 dedicated operational tabs:
 - **Search Bar**: Deep Emerald focused search bar with instant query filtering.
 - **Quick Restock Steppers**: Inline `+1`, `+5`, and `+10` restock buttons directly on each product card.
 - **Floating "Scan to Restock" Button**: Opens the barcode scanner modal to scan barcodes directly into the shop inventory.
+- **Offers & Discounts System**:
+  - Set a **discount price** alongside the regular selling price.
+  - Toggle offer **active/inactive** with an optional label (e.g., "Weekend Special", "Buy 2 Get 1").
+  - Automatic calculation of discount percentage and amount saved.
+  - Active offers are reflected in POS checkout at the effective (discounted) price.
 - **Product Card Action Menu (`⋮`)**:
-  - **Edit Price**: Adjust selling price and cost/buy price.
+  - **Edit Price**: Adjust selling price, cost/buy price, and offer/discount settings.
   - **Edit Restock Quantity**: Adaptable scrollable dialog with `+ Add Restock` and `Set Total Stock` modes, custom numeric input, projected stock preview, and keyboard overflow prevention.
   - **Remove from Shop**: Remove product from shop inventory without deleting master catalog data.
 - **Inventory CSV Export**: Generate and share CSV inventory reports.
@@ -82,6 +90,16 @@ The Shop Owner interface is structured around 4 dedicated operational tabs:
   - Tender filter chips: `All Tenders`, `M-Pesa Only`, `Cash Only`, `Card Only`.
   - Transaction cards showing receipt number, payment badge, date & time, units count, cashier attribution, and profit.
   - **Reprint Button**: Instant one-tap inspection and sharing of digital receipts.
+- **Shop Expenses Manager** (accessible from Analytics header):
+  - Record operating expenses with title, amount, category, payment method, date, and notes.
+  - Predefined expense categories: Rent, Utilities, Staff Wages, Transport, Packaging, Repairs, License & Permits, Marketing, Stock Losses, and Other.
+  - View, filter, and delete expenses.
+  - Total expenses summary per period.
+- **Customer Debts & Credit Tracking** (`ShopCustomerDebtsSheet`):
+  - View all outstanding customer credits/debts linked to POS sales.
+  - Record partial or full debt payments with reconciliation tracking.
+  - Status tracking: `Unpaid`, `Partially Paid`, `Reconciled`.
+  - Customer contact info (name, phone) for follow-ups.
 - **WhatsApp Summary Sharing**: Quick action button to share the financial summary via WhatsApp or messaging.
 - **CSV Sales Export**: Full sales transaction log export to CSV.
 
@@ -89,10 +107,13 @@ The Shop Owner interface is structured around 4 dedicated operational tabs:
 
 ## 🔴 Administrator Workspace
 
+Accessed via the dedicated **Administrator Portal** with PIN authentication (segregated from shop login).
+
 ### 1. Master Dashboard (`DashboardScreen`)
 - Live SQLite metrics for registered products, categories, and scan events.
 - Recently added products carousel and recent scan match audit.
-- Shop Owners Portal banner for managing or impersonating merchant workspaces.
+- Quick action grid: Scan, Catalog, Shops, Backup.
+- Deep Emerald welcome banner with catalog summary.
 
 ### 2. Master Barcode Scanner (`ScanScreen`)
 - Fullscreen camera viewfinder with laser targeting animation, flashlight toggle, and camera flip.
@@ -106,6 +127,7 @@ The Shop Owner interface is structured around 4 dedicated operational tabs:
 
 ### 4. Merchant Shops (`AdminShopsScreen`)
 - Register new merchant shop accounts (name, owner, phone, location, currency).
+- Support for **Main Shop** and **Branch** shop types.
 - View all registered shops with real-time stocked item counts.
 - One-click **"Open Shop"** to switch into any merchant's workspace.
 - Delete shop accounts with cascading cleanup of shop inventory and sales history.
@@ -119,26 +141,30 @@ The Shop Owner interface is structured around 4 dedicated operational tabs:
 
 ---
 
-## 🗄️ Database Schema (SQLite — v2)
+## 🗄️ Database Schema (SQLite — v3)
 
 | Table | Purpose | Key Columns |
 |---|---|---|
 | `products` | Central master catalog (Admin writes; Shops read via JOINs) | `id`, `barcode`, `name`, `brand`, `category`, `unit_size`, `created_at` |
 | `scan_history` | Barcode audit log for Admin scanner | `id`, `barcode`, `product_id`, `scanned_at`, `status` |
-| `shops` | Merchant shop accounts | `id`, `name`, `owner_name`, `phone`, `location`, `currency`, `created_at` |
-| `shop_inventory` | Per-shop pricing and stock | `id`, `shop_id`, `barcode`, `selling_price`, `cost_price`, `stock_quantity`, `low_stock_threshold`, `shelf_location`, `updated_at` |
+| `shops` | Merchant shop accounts | `id`, `name`, `owner_name`, `phone`, `location`, `currency`, `is_branch`, `parent_shop_id`, `created_at` |
+| `shop_inventory` | Per-shop pricing, stock, and offers | `id`, `shop_id`, `barcode`, `selling_price`, `cost_price`, `stock_quantity`, `low_stock_threshold`, `discount_price`, `is_offer_active`, `offer_label`, `shelf_location`, `updated_at` |
 | `sales` | Completed POS transactions | `id`, `shop_id`, `receipt_number`, `total_amount`, `total_cost`, `items_count`, `payment_method`, `created_at` |
 | `sale_items` | Line items per sale | `id`, `sale_id`, `barcode`, `product_name`, `unit_size`, `quantity`, `unit_price`, `subtotal` |
+| `customer_debts` | Customer credit/debt records | `id`, `shop_id`, `sale_id`, `receipt_number`, `customer_name`, `customer_phone`, `total_amount`, `amount_paid`, `status`, `due_date`, `notes`, `created_at`, `reconciled_at` |
+| `debt_payments` | Individual debt payment entries | `id`, `debt_id`, `amount`, `payment_method`, `notes`, `paid_at` |
+| `shop_expenses` | Shop operating expenses | `id`, `shop_id`, `title`, `amount`, `category`, `payment_method`, `expense_date`, `notes`, `created_at` |
 
 ---
 
 ## 🎨 Design System
 
-The application follows the **StockPulse Design System**, specified in [ScannerDesign.md](file:///c:/Users/Admin/Documents/PROJECTS/Product-Scanner-App/ScannerDesign.md):
+The application follows the **StockPulse Design System**, specified in [`ScannerDesign.md`](ScannerDesign.md). Both Admin and Shop portals share a unified visual language:
 
 - **Palette**: Deep Emerald (`#0F766E`), Mint Accent (`#14B8A6`), Slate Charcoal (`#0F172A`), Settlement Green (`#10B981`), Amber Warning (`#F59E0B`), and Error Crimson (`#EF4444`).
 - **Typography**: Plus Jakarta Sans for headlines and branding; Inter with tabular numbers (`tnum`) for prices, currencies (KSh), and stock counts.
 - **Ergonomics**: 48px minimum touch targets, high contrast ratios for bright outdoor sunlight, and tonal layering.
+- **Bottom Navigation**: White backdrop with top hairline border, frosted shadow dock, and center raised scan button in Deep Emerald.
 
 ---
 
@@ -150,18 +176,22 @@ lib/
 ├── models/
 │   ├── product.dart                          # 5-field FMCG master product
 │   ├── scan_record.dart                      # Admin scan history record
-│   ├── shop.dart                             # Merchant shop account
-│   ├── shop_item.dart                        # Shop inventory item (JOINed with master product)
+│   ├── shop.dart                             # Merchant shop account (main + branch)
+│   ├── shop_item.dart                        # Shop inventory item with offers & discounts
 │   ├── sale.dart                             # POS sale header + line items
-│   └── cart_item.dart                        # Transient POS cart line item
+│   ├── cart_item.dart                        # Transient POS cart line item
+│   ├── customer_debt.dart                    # Customer credit/debt + payment records
+│   └── shop_expense.dart                     # Shop operating expense model
 ├── services/
-│   ├── database_helper.dart                  # SQLite — CRUD, batch import, POS transactions, analytics
+│   ├── database_helper.dart                  # SQLite — CRUD, batch import, POS, analytics, debts, expenses
 │   ├── export_service.dart                   # CSV / JSON export for master catalog & shop data
 │   ├── import_service.dart                   # External file ingestion (CSV/JSON)
-│   └── app_mode_service.dart                 # Role manager (Admin ↔ Shop Owner)
+│   ├── app_mode_service.dart                 # Role manager (Admin ↔ Shop Owner)
+│   └── online_lookup_service.dart            # Optional barcode lookup service
 ├── screens/
 │   ├── auth/
 │   │   ├── auth_gateway_screen.dart          # Role selection & login entry
+│   │   ├── admin_login_screen.dart           # Administrator PIN authentication
 │   │   └── shop_login_screen.dart            # Merchant PIN / email authentication
 │   ├── root_navigation.dart                  # Role router: Admin → MainShell, Shop → ShopShell
 │   ├── main_shell.dart                       # Admin bottom nav (5 tabs)
@@ -171,14 +201,16 @@ lib/
 │   ├── admin/admin_shops_screen.dart         # Admin: merchant account registry
 │   ├── export/export_screen.dart             # Admin catalog export & backup
 │   └── shop/
-│       ├── shop_shell.dart                   # Shop bottom nav (4 tabs: Overview, Cashier, Inventory, Sales)
-│       ├── account/shop_dialogs.dart         # Create Shop & profile switcher
+│       ├── shop_shell.dart                   # Shop bottom nav (4 tabs)
+│       ├── account/shop_dialogs.dart         # Create/Edit Shop & profile switcher
 │       ├── dashboard/shop_dashboard_screen.dart
 │       ├── pos/shop_pos_screen.dart          # Cashier register with search & modal scanner
 │       ├── inventory/
-│       │   ├── shop_inventory_screen.dart    # Inventory audit, price & restock editing
+│       │   ├── shop_inventory_screen.dart    # Inventory audit, price, offers & restock editing
 │       │   └── shop_add_stock_sheet.dart     # Barcode catalog reference & stock addition
 │       ├── sales/shop_sales_history_screen.dart # Profit analytics, tender breakdown & sales log
+│       ├── expenses/shop_expenses_sheet.dart # Shop operating expenses manager
+│       ├── debts/shop_customer_debts_sheet.dart # Customer credit/debt tracking & reconciliation
 │       ├── scanner/
 │       │   └── shop_barcode_scanner_modal.dart # Persistent camera scanner popup
 │       └── receipt_dialog.dart               # Thermal digital receipt inspector & sharer
@@ -192,7 +224,7 @@ lib/
 
 ## 🛠️ Build & Run
 
-### Prerequisites:
+### Prerequisites
 - Flutter SDK ≥ 3.22 (tested on 3.47.9 stable)
 - Android SDK API 21+
 - Connected Android device or emulator
@@ -202,7 +234,7 @@ lib/
 flutter pub get
 
 # Run static analysis
-flutter analyze lib
+flutter analyze --no-fatal-infos
 
 # Run unit & widget tests
 flutter test
@@ -215,3 +247,18 @@ flutter build apk --release
 ```
 
 APK output: `build/app/outputs/flutter-apk/app-release.apk`
+
+---
+
+## 📜 Changelog
+
+### Latest (Nov 2026)
+- **Unified StockPulse Design System** across both Admin and Shop portals — Deep Emerald (`#0F766E`) replaces all legacy coral/orange admin colors.
+- **Administrator Portal** with dedicated PIN-based login (segregated from shop auth).
+- **Offers & Discounts** on shop inventory — set discount prices, toggle offers active/inactive with custom labels; reflected in POS checkout.
+- **Shop Expenses Manager** — record, categorize, and track operating expenses (Rent, Utilities, Wages, Transport, etc.).
+- **Customer Debts & Credit System** — sell on credit, track outstanding debts, record partial/full payments, reconciliation status.
+- **Branch Shop Support** — register shops as Main or Branch with parent-child relationships.
+- **Frosted shadow dock** on bottom navigation matching the StockPulse design spec.
+- Removed legacy web admin server in favor of native in-app admin access.
+- 20/20 unit & widget tests passing; 0 analysis errors/warnings.

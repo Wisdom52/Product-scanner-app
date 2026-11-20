@@ -9,6 +9,8 @@ import '../../../services/database_helper.dart';
 import '../../../theme/app_colors.dart';
 import '../inventory/shop_add_stock_sheet.dart';
 import '../receipt_dialog.dart';
+import '../../../widgets/barcode_not_found_dialog.dart';
+import '../debts/shop_customer_debts_sheet.dart';
 
 /// Point of Sale (POS) Cashier register for shop owners.
 /// Rapid barcode checkout, cart management, instant stock deduction, and digital receipts.
@@ -131,7 +133,7 @@ class _ShopPosScreenState extends State<ShopPosScreen>
       if (shopItem != null) {
         _addToCart(shopItem);
         setState(() {
-          _lastScannedBanner = '+1 ${shopItem.productName} • ${widget.shop.currency} ${shopItem.sellingPrice.toStringAsFixed(0)}';
+          _lastScannedBanner = '+1 ${shopItem.productName} • ${widget.shop.currency} ${shopItem.effectivePrice.toStringAsFixed(0)}${shopItem.hasActiveDiscount ? ' (OFFER)' : ''}';
         });
         _bannerTimer?.cancel();
         _bannerTimer = Timer(const Duration(seconds: 3), () {
@@ -273,28 +275,18 @@ class _ShopPosScreenState extends State<ShopPosScreen>
     );
   }
 
-  void _showNotInCatalogDialog(String barcode) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Row(
-          children: [
-            Icon(Icons.warning_amber_rounded, color: AppColors.amber),
-            SizedBox(width: 8),
-            Text('Not In Central Catalog'),
-          ],
-        ),
-        content: Text(
-          'Barcode "$barcode" is not found in the SQLite central catalog.\n\nShop owners cannot create master products. Ask your Administrator to register it.',
-        ),
-        actions: [
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('OK'),
-          ),
-        ],
-      ),
+  void _showNotInCatalogDialog(String barcode) async {
+    final added = await BarcodeNotFoundDialog.show(
+      context,
+      barcode: barcode,
+      shop: widget.shop,
+      onProductAdded: (product) {
+        widget.onInventoryChanged?.call();
+      },
     );
+    if (added != null && mounted) {
+      _showNotStockedDialog(added.barcode, added.name);
+    }
   }
 
   Future<void> _openProductPicker() async {
@@ -480,13 +472,47 @@ class _ShopPosScreenState extends State<ShopPosScreen>
                                             style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
                                           ),
                                           const SizedBox(height: 4),
-                                          Text(
-                                            '${widget.shop.currency} ${it.sellingPrice.toStringAsFixed(0)}',
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.w800,
-                                              color: AppColors.secondary,
-                                              fontSize: 13,
-                                            ),
+                                          Row(
+                                            children: [
+                                              Text(
+                                                '${widget.shop.currency} ${it.effectivePrice.toStringAsFixed(0)}',
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w800,
+                                                  color: AppColors.secondary,
+                                                  fontSize: 13,
+                                                ),
+                                              ),
+                                              if (it.hasActiveDiscount) ...[
+                                                const SizedBox(width: 6),
+                                                Text(
+                                                  '${widget.shop.currency} ${it.sellingPrice.toStringAsFixed(0)}',
+                                                  style: const TextStyle(
+                                                    fontSize: 11,
+                                                    color: AppColors.textMuted,
+                                                    decoration: TextDecoration.lineThrough,
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 6),
+                                                Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                                  decoration: BoxDecoration(
+                                                    color: const Color(0xFFFFF7ED),
+                                                    borderRadius: BorderRadius.circular(4),
+                                                    border: Border.all(color: const Color(0xFFFDBA74)),
+                                                  ),
+                                                  child: Text(
+                                                    it.offerLabel?.isNotEmpty == true
+                                                        ? it.offerLabel!
+                                                        : '-${it.discountPercent.toStringAsFixed(0)}%',
+                                                    style: const TextStyle(
+                                                      fontSize: 9,
+                                                      fontWeight: FontWeight.w800,
+                                                      color: Color(0xFFC2410C),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
                                           ),
                                         ],
                                       ),
@@ -605,11 +631,20 @@ class _ShopPosScreenState extends State<ShopPosScreen>
     if (_cart.isEmpty) return;
 
     final totalAmount = _cart.fold<double>(0.0, (sum, c) => sum + c.subtotal);
+    final totalSavings = _cart.fold<double>(0.0, (sum, c) => sum + (c.shopItem.discountAmount * c.quantity));
     final totalCost = _cart.fold<double>(0.0, (sum, c) => sum + c.totalCost);
 
     String paymentMethod = 'Cash';
     final tenderedController = TextEditingController(text: totalAmount.toStringAsFixed(0));
     double cashTendered = totalAmount;
+
+    // Credit buying fields
+    final customerNameController = TextEditingController();
+    final customerPhoneController = TextEditingController();
+    final creditNotesController = TextEditingController();
+    final depositController = TextEditingController(text: '0');
+    DateTime? dueDate = DateTime.now().add(const Duration(days: 14));
+    String duePreset = '14 Days';
 
     showModalBottomSheet(
       context: context,
@@ -666,25 +701,48 @@ class _ShopPosScreenState extends State<ShopPosScreen>
                         color: AppColors.tagVioletBg,
                         borderRadius: BorderRadius.circular(12),
                       ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text(
-                            'TOTAL TO PAY',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w800,
-                              color: AppColors.secondary,
-                            ),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                'TOTAL TO PAY',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.secondary,
+                                ),
+                              ),
+                              Text(
+                                '${widget.shop.currency} ${totalAmount.toStringAsFixed(2)}',
+                                style: const TextStyle(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w900,
+                                  color: AppColors.secondary,
+                                ),
+                              ),
+                            ],
                           ),
-                          Text(
-                            '${widget.shop.currency} ${totalAmount.toStringAsFixed(2)}',
-                            style: const TextStyle(
-                              fontSize: 22,
-                              fontWeight: FontWeight.w900,
-                              color: AppColors.secondary,
+                          if (totalSavings > 0) ...[
+                            const SizedBox(height: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFDCFCE7),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                '🎉 Saves ${widget.shop.currency} ${totalSavings.toStringAsFixed(0)} with active promotions',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF15803D),
+                                ),
+                              ),
                             ),
-                          ),
+                          ],
                         ],
                       ),
                     ),
@@ -694,11 +752,11 @@ class _ShopPosScreenState extends State<ShopPosScreen>
                     const Text('Payment Method', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                     const SizedBox(height: 8),
                     Row(
-                      children: ['Cash', 'M-Pesa', 'Card'].map((pm) {
+                      children: ['Cash', 'M-Pesa', 'Card', 'Credit'].map((pm) {
                         final isSel = paymentMethod == pm;
                         return Expanded(
                           child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            padding: const EdgeInsets.symmetric(horizontal: 3),
                             child: InkWell(
                               onTap: () => setSheetState(() => paymentMethod = pm),
                               child: Container(
@@ -714,7 +772,7 @@ class _ShopPosScreenState extends State<ShopPosScreen>
                                   pm,
                                   textAlign: TextAlign.center,
                                   style: TextStyle(
-                                    fontSize: 13,
+                                    fontSize: 12,
                                     fontWeight: FontWeight.w700,
                                     color: isSel ? Colors.white : AppColors.textPrimary,
                                   ),
@@ -805,6 +863,170 @@ class _ShopPosScreenState extends State<ShopPosScreen>
                       ),
                     ],
 
+                    // Credit Purchase Customer Info
+                    if (paymentMethod == 'Credit') ...[
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: const [
+                                Icon(Icons.assignment_ind_outlined, size: 16, color: AppColors.secondary),
+                                SizedBox(width: 6),
+                                Text(
+                                  'Customer Credit Details',
+                                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+
+                            // Customer Name
+                            const Text('Customer Name *', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                            const SizedBox(height: 4),
+                            TextFormField(
+                              controller: customerNameController,
+                              decoration: InputDecoration(
+                                hintText: 'e.g. John Kamau',
+                                hintStyle: const TextStyle(fontSize: 12, color: AppColors.textMuted),
+                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+
+                            // Customer Phone
+                            const Text('Phone Number', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                            const SizedBox(height: 4),
+                            TextFormField(
+                              controller: customerPhoneController,
+                              keyboardType: TextInputType.phone,
+                              decoration: InputDecoration(
+                                hintText: 'e.g. 0712 345 678',
+                                hintStyle: const TextStyle(fontSize: 12, color: AppColors.textMuted),
+                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+
+                            // Payment Due Date
+                            const Text('Payment Due Date', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                _buildQuickDuePill(
+                                  label: '7 Days',
+                                  isSel: duePreset == '7 Days',
+                                  onTap: () => setSheetState(() {
+                                    duePreset = '7 Days';
+                                    dueDate = DateTime.now().add(const Duration(days: 7));
+                                  }),
+                                ),
+                                _buildQuickDuePill(
+                                  label: '14 Days',
+                                  isSel: duePreset == '14 Days',
+                                  onTap: () => setSheetState(() {
+                                    duePreset = '14 Days';
+                                    dueDate = DateTime.now().add(const Duration(days: 14));
+                                  }),
+                                ),
+                                _buildQuickDuePill(
+                                  label: '30 Days',
+                                  isSel: duePreset == '30 Days',
+                                  onTap: () => setSheetState(() {
+                                    duePreset = '30 Days';
+                                    dueDate = DateTime.now().add(const Duration(days: 30));
+                                  }),
+                                ),
+                                _buildQuickDuePill(
+                                  label: 'Custom',
+                                  isSel: duePreset == 'Custom',
+                                  onTap: () async {
+                                    final picked = await showDatePicker(
+                                      context: ctx,
+                                      initialDate: dueDate ?? DateTime.now().add(const Duration(days: 14)),
+                                      firstDate: DateTime.now(),
+                                      lastDate: DateTime.now().add(const Duration(days: 365)),
+                                    );
+                                    if (picked != null) {
+                                      setSheetState(() {
+                                        duePreset = 'Custom';
+                                        dueDate = picked;
+                                      });
+                                    }
+                                  },
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+
+                            // Initial Deposit / Down Payment
+                            const Text('Deposit / Paid Now (Optional)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                            const SizedBox(height: 4),
+                            TextFormField(
+                              controller: depositController,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              decoration: InputDecoration(
+                                prefixText: '${widget.shop.currency} ',
+                                hintText: '0',
+                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              ),
+                              onChanged: (_) => setSheetState(() {}),
+                            ),
+                            const SizedBox(height: 10),
+
+                            // Notes
+                            const Text('Notes (Optional)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                            const SizedBox(height: 4),
+                            TextFormField(
+                              controller: creditNotesController,
+                              decoration: InputDecoration(
+                                hintText: 'e.g. Regular shop customer',
+                                hintStyle: const TextStyle(fontSize: 12, color: AppColors.textMuted),
+                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+
+                            // Remaining Balance Banner
+                            Builder(builder: (c) {
+                              final dep = double.tryParse(depositController.text) ?? 0.0;
+                              final remaining = (totalAmount - dep).clamp(0.0, totalAmount);
+                              return Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: AppColors.tagOrangeBg,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    const Text(
+                                      'Recorded Credit Debt:',
+                                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.tagOrangeText),
+                                    ),
+                                    Text(
+                                      '${widget.shop.currency} ${remaining.toStringAsFixed(2)}',
+                                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: AppColors.tagOrangeText),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }),
+                          ],
+                        ),
+                      ),
+                    ],
+
                     const SizedBox(height: 24),
 
                     // Confirm Button
@@ -814,9 +1036,32 @@ class _ShopPosScreenState extends State<ShopPosScreen>
                         onPressed: _isCheckingOut
                             ? null
                             : () async {
+                                if (paymentMethod == 'Credit') {
+                                  if (customerNameController.text.trim().isEmpty) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text('Please enter customer name to record buying on credit'),
+                                        backgroundColor: AppColors.error,
+                                      ),
+                                    );
+                                    return;
+                                  }
+                                }
+
                                 setSheetState(() => _isCheckingOut = true);
                                 Navigator.pop(ctx);
-                                await _completeSale(totalAmount, totalCost, paymentMethod, cashTendered, change);
+                                await _completeSale(
+                                  totalAmount,
+                                  totalCost,
+                                  paymentMethod,
+                                  cashTendered,
+                                  change,
+                                  customerName: customerNameController.text.trim(),
+                                  customerPhone: customerPhoneController.text.trim().isEmpty ? null : customerPhoneController.text.trim(),
+                                  dueDate: dueDate,
+                                  initialDeposit: double.tryParse(depositController.text) ?? 0.0,
+                                  creditNotes: creditNotesController.text.trim().isEmpty ? null : creditNotesController.text.trim(),
+                                );
                               },
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.secondary,
@@ -824,9 +1069,9 @@ class _ShopPosScreenState extends State<ShopPosScreen>
                           padding: const EdgeInsets.symmetric(vertical: 14),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                         ),
-                        child: const Text(
-                          'Confirm Sale & Deduct Stock',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                        child: Text(
+                          paymentMethod == 'Credit' ? 'Record Credit Sale & Deduct Stock' : 'Confirm Sale & Deduct Stock',
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                         ),
                       ),
                     ),
@@ -836,6 +1081,30 @@ class _ShopPosScreenState extends State<ShopPosScreen>
             ),
           );
         },
+      ),
+    );
+  }
+
+  Widget _buildQuickDuePill({required String label, required bool isSel, required VoidCallback onTap}) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: isSel ? AppColors.secondary : Colors.grey.shade200,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: isSel ? Colors.white : AppColors.textPrimary,
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -865,8 +1134,13 @@ class _ShopPosScreenState extends State<ShopPosScreen>
     double totalCost,
     String paymentMethod,
     double cashTendered,
-    double changeDue,
-  ) async {
+    double changeDue, {
+    String? customerName,
+    String? customerPhone,
+    DateTime? dueDate,
+    double initialDeposit = 0.0,
+    String? creditNotes,
+  }) async {
     setState(() => _isCheckingOut = true);
 
     try {
@@ -876,7 +1150,7 @@ class _ShopPosScreenState extends State<ShopPosScreen>
           productName: c.shopItem.productName,
           unitSize: c.shopItem.unitSize,
           quantity: c.quantity,
-          unitPrice: c.shopItem.sellingPrice,
+          unitPrice: c.shopItem.effectivePrice,
           subtotal: c.subtotal,
         );
       }).toList();
@@ -889,6 +1163,21 @@ class _ShopPosScreenState extends State<ShopPosScreen>
         paymentMethod: paymentMethod,
         items: saleItems,
       );
+
+      // If Credit Sale, record customer debt entry
+      if (paymentMethod == 'Credit' && customerName != null && customerName.isNotEmpty) {
+        await DatabaseHelper.instance.createCustomerDebt(
+          shopId: widget.shop.id!,
+          saleId: completedSale.id,
+          receiptNumber: completedSale.receiptNumber,
+          customerName: customerName,
+          customerPhone: customerPhone,
+          totalAmount: totalAmount,
+          initialDeposit: initialDeposit,
+          dueDate: dueDate,
+          notes: creditNotes,
+        );
+      }
 
       // Notify parent to refresh inventory lists
       widget.onInventoryChanged?.call();
@@ -923,6 +1212,7 @@ class _ShopPosScreenState extends State<ShopPosScreen>
   @override
   Widget build(BuildContext context) {
     final subtotal = _cart.fold<double>(0.0, (sum, c) => sum + c.subtotal);
+    final totalSavings = _cart.fold<double>(0.0, (sum, c) => sum + (c.shopItem.discountAmount * c.quantity));
     final totalUnits = _cart.fold<int>(0, (sum, c) => sum + c.quantity);
 
     return Scaffold(
@@ -942,6 +1232,19 @@ class _ShopPosScreenState extends State<ShopPosScreen>
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Customer Debts & Credit',
+            icon: const Icon(Icons.people_alt_outlined, color: AppColors.textPrimary),
+            onPressed: () {
+              ShopCustomerDebtsSheet.show(
+                context,
+                shop: widget.shop,
+                onDebtChanged: () {
+                  widget.onInventoryChanged?.call();
+                },
+              );
+            },
+          ),
           IconButton(
             tooltip: _isCameraActive ? 'Hide Camera' : 'Scan Barcode',
             icon: Icon(
@@ -1045,6 +1348,15 @@ class _ShopPosScreenState extends State<ShopPosScreen>
                               color: AppColors.textPrimary,
                             ),
                           ),
+                          if (totalSavings > 0)
+                            Text(
+                              'Save ${widget.shop.currency} ${totalSavings.toStringAsFixed(0)}',
+                              style: const TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFFC2410C),
+                              ),
+                            ),
                         ],
                       ),
                       const Spacer(),
@@ -1424,13 +1736,23 @@ class _ShopPosScreenState extends State<ShopPosScreen>
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Text(
-                      '${widget.shop.currency} ${it.sellingPrice.toStringAsFixed(0)}',
+                      '${widget.shop.currency} ${it.effectivePrice.toStringAsFixed(0)}',
                       style: const TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w900,
                         color: AppColors.secondary,
                       ),
                     ),
+                    if (it.hasActiveDiscount) ...[
+                      Text(
+                        '${widget.shop.currency} ${it.sellingPrice.toStringAsFixed(0)}',
+                        style: const TextStyle(
+                          fontSize: 10,
+                          color: AppColors.textMuted,
+                          decoration: TextDecoration.lineThrough,
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 4),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -1561,14 +1883,55 @@ class _ShopPosScreenState extends State<ShopPosScreen>
                         style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
                       ),
                       const SizedBox(height: 4),
-                      Text(
-                        '${widget.shop.currency} ${c.shopItem.sellingPrice.toStringAsFixed(0)} each',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.secondary,
+                      if (c.shopItem.hasActiveDiscount)
+                        Row(
+                          children: [
+                            Text(
+                              '${widget.shop.currency} ${c.shopItem.effectivePrice.toStringAsFixed(0)}',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFFC2410C),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              '${widget.shop.currency} ${c.shopItem.sellingPrice.toStringAsFixed(0)}',
+                              style: const TextStyle(
+                                fontSize: 10,
+                                color: AppColors.textMuted,
+                                decoration: TextDecoration.lineThrough,
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFF7ED),
+                                borderRadius: BorderRadius.circular(3),
+                              ),
+                              child: Text(
+                                c.shopItem.offerLabel?.isNotEmpty == true
+                                    ? c.shopItem.offerLabel!
+                                    : '-${c.shopItem.discountPercent.toStringAsFixed(0)}%',
+                                style: const TextStyle(
+                                  fontSize: 8,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFFC2410C),
+                                ),
+                              ),
+                            ),
+                          ],
+                        )
+                      else
+                        Text(
+                          '${widget.shop.currency} ${c.shopItem.sellingPrice.toStringAsFixed(0)} each',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.secondary,
+                          ),
                         ),
-                      ),
                     ],
                   ),
                 ),

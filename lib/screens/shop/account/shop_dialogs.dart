@@ -3,7 +3,12 @@ import '../../../models/shop.dart';
 import '../../../services/app_mode_service.dart';
 import '../../../theme/app_colors.dart';
 
-/// Dialog to register a brand new shop account
+// ─────────────────────────────────────────────────────────────────────────────
+// Create Main Shop Account Dialog
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Dialog to register a brand new main shop account.
+/// Branches are set up subsequently from the shop profile area.
 class CreateShopDialog extends StatefulWidget {
   const CreateShopDialog({super.key});
 
@@ -46,7 +51,7 @@ class _CreateShopDialogState extends State<CreateShopDialog> {
     setState(() => _isSubmitting = true);
 
     try {
-      final shop = await AppModeService.instance.createShop(
+      final shop = await AppModeService.instance.signUpShop(
         name: _nameController.text.trim(),
         ownerName: _ownerController.text.trim(),
         phone: _phoneController.text.trim(),
@@ -58,7 +63,7 @@ class _CreateShopDialogState extends State<CreateShopDialog> {
         Navigator.pop(context, shop);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Shop "${shop.name}" created successfully!'),
+            content: Text('Main Shop "${shop.name}" created successfully!'),
             backgroundColor: AppColors.tagGreenText,
           ),
         );
@@ -105,7 +110,7 @@ class _CreateShopDialogState extends State<CreateShopDialog> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Open New Shop Account',
+                            'Open Main Shop Account',
                             style: TextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.w800,
@@ -113,7 +118,7 @@ class _CreateShopDialogState extends State<CreateShopDialog> {
                             ),
                           ),
                           Text(
-                            'Set up your retail business profile',
+                            'Set up your main store profile',
                             style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
                           ),
                         ],
@@ -124,7 +129,7 @@ class _CreateShopDialogState extends State<CreateShopDialog> {
                 const SizedBox(height: 20),
 
                 // Shop Name
-                const Text('Shop Name *', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                const Text('Main Shop Name *', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 6),
                 TextFormField(
                   controller: _nameController,
@@ -231,7 +236,7 @@ class _CreateShopDialogState extends State<CreateShopDialog> {
                                 height: 20,
                                 child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
                               )
-                            : const Text('Create Shop Account', style: TextStyle(fontWeight: FontWeight.w700)),
+                            : const Text('Create Main Shop', style: TextStyle(fontWeight: FontWeight.w700)),
                       ),
                     ),
                   ],
@@ -246,12 +251,241 @@ class _CreateShopDialogState extends State<CreateShopDialog> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Edit Shop Dialog
+// Create Branch Dialog (Set up branches from profile area)
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Dialog to edit an existing shop's profile details.
-/// Reuses the same form layout as [CreateShopDialog] but pre-fills fields
-/// and calls [AppModeService.updateShop] on submit.
+/// Dialog to set up a new branch under a main shop account.
+/// Branches share the main shop's account credentials and currency.
+class CreateBranchDialog extends StatefulWidget {
+  final Shop mainShop;
+  const CreateBranchDialog({super.key, required this.mainShop});
+
+  static Future<Shop?> show(BuildContext context, Shop mainShop) {
+    return showDialog<Shop>(
+      context: context,
+      barrierDismissible: true,
+      builder: (ctx) => CreateBranchDialog(mainShop: mainShop),
+    );
+  }
+
+  @override
+  State<CreateBranchDialog> createState() => _CreateBranchDialogState();
+}
+
+class _CreateBranchDialogState extends State<CreateBranchDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _nameController = TextEditingController();
+  final _locationController = TextEditingController();
+  final _phoneController = TextEditingController();
+  bool _isSubmitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _phoneController.text = widget.mainShop.phone;
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _locationController.dispose();
+    _phoneController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() => _isSubmitting = true);
+
+    try {
+      final branch = await AppModeService.instance.createBranch(
+        mainShopId: widget.mainShop.id!,
+        name: _nameController.text.trim(),
+        location: _locationController.text.trim(),
+        phone: _phoneController.text.trim(),
+      );
+
+      if (mounted) {
+        Navigator.pop(context, branch);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Branch "${branch.name}" created!'),
+            backgroundColor: AppColors.tagGreenText,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isSubmitting = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to create branch: $e'), backgroundColor: AppColors.error),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: Container(
+        padding: const EdgeInsets.all(20),
+        constraints: const BoxConstraints(maxWidth: 450),
+        child: SingleChildScrollView(
+          child: Form(
+            key: _formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: AppColors.tagVioletBg,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(Icons.add_business_rounded, color: AppColors.secondary, size: 22),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Set Up New Branch',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                          Text(
+                            'Branch of ${widget.mainShop.name}',
+                            style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 20),
+
+                // Branch Name
+                const Text('Branch Name *', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                TextFormField(
+                  controller: _nameController,
+                  decoration: const InputDecoration(
+                    hintText: 'e.g. Westlands Branch or Town Outlet',
+                    prefixIcon: Icon(Icons.storefront_outlined, size: 20),
+                  ),
+                  validator: (v) => (v == null || v.trim().isEmpty) ? 'Please enter a branch name' : null,
+                ),
+                const SizedBox(height: 14),
+
+                // Location / Town
+                const Text('Branch Location / Town *', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                TextFormField(
+                  controller: _locationController,
+                  decoration: const InputDecoration(
+                    hintText: 'e.g. Mpaka Road, Westlands',
+                    prefixIcon: Icon(Icons.location_on_outlined, size: 20),
+                  ),
+                  validator: (v) => (v == null || v.trim().isEmpty) ? 'Please enter the branch location' : null,
+                ),
+                const SizedBox(height: 14),
+
+                // Phone
+                const Text('Branch Phone Contact', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                TextFormField(
+                  controller: _phoneController,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(
+                    hintText: 'e.g. +254 712 345 678',
+                    prefixIcon: Icon(Icons.phone_outlined, size: 20),
+                  ),
+                ),
+                const SizedBox(height: 14),
+
+                // Info banner explaining shared main account
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF0FDFA),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFF99F6E4)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.info_outline_rounded, color: AppColors.emeraldPrimary, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Branches do not have a separate login. Log into "${widget.mainShop.name}" and switch to this branch anytime.',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Color(0xFF0F766E),
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 20),
+
+                // Actions
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('Cancel', style: TextStyle(color: AppColors.textSecondary)),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      flex: 2,
+                      child: ElevatedButton(
+                        onPressed: _isSubmitting ? null : _submit,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.secondary,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                        child: _isSubmitting
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                              )
+                            : const Text('Create Branch', style: TextStyle(fontWeight: FontWeight.w700)),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Edit Shop / Branch Profile Dialog
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Dialog to edit shop profile details and manage branches
 class EditShopDialog extends StatefulWidget {
   final Shop shop;
 
@@ -320,7 +554,7 @@ class _EditShopDialogState extends State<EditShopDialog> {
         Navigator.pop(context, saved);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Shop "${saved.name}" updated!'),
+            content: Text('Shop profile updated!'),
             backgroundColor: AppColors.tagGreenText,
           ),
         );
@@ -336,12 +570,15 @@ class _EditShopDialogState extends State<EditShopDialog> {
   }
 
   Future<void> _confirmDelete() async {
+    final isBranch = widget.shop.isBranch;
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Delete Shop?', style: TextStyle(fontWeight: FontWeight.w800)),
+        title: Text(isBranch ? 'Delete Branch?' : 'Delete Main Shop?', style: const TextStyle(fontWeight: FontWeight.w800)),
         content: Text(
-          'Permanently delete "${widget.shop.name}" and all its inventory and sales data?\n\nThis action cannot be undone.',
+          isBranch
+              ? 'Permanently delete branch "${widget.shop.name}" and its inventory?\n\nThis action cannot be undone.'
+              : 'Permanently delete "${widget.shop.name}", all its branches, inventory, and sales data?\n\nThis action cannot be undone.',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
@@ -357,13 +594,17 @@ class _EditShopDialogState extends State<EditShopDialog> {
     if (confirm == true && mounted) {
       setState(() => _isDeleting = true);
       try {
-        await AppModeService.instance.deleteShop(widget.shop.id!);
+        if (isBranch) {
+          await AppModeService.instance.deleteBranch(widget.shop.id!);
+        } else {
+          await AppModeService.instance.deleteShop(widget.shop.id!);
+        }
         if (mounted) Navigator.pop(context, null);
       } catch (e) {
         if (mounted) {
           setState(() => _isDeleting = false);
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Failed to delete shop: $e'), backgroundColor: AppColors.error),
+            SnackBar(content: Text('Failed to delete: $e'), backgroundColor: AppColors.error),
           );
         }
       }
@@ -372,6 +613,11 @@ class _EditShopDialogState extends State<EditShopDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final isBranch = widget.shop.isBranch;
+    final modeService = AppModeService.instance;
+    final branches = widget.shop.id != null ? modeService.getBranchesForShop(widget.shop.id!) : <Shop>[];
+    final parentMainShop = isBranch ? modeService.currentMainShop : null;
+
     return Dialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
@@ -395,24 +641,30 @@ class _EditShopDialogState extends State<EditShopDialog> {
                         color: AppColors.tagVioletBg,
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: const Icon(Icons.edit_outlined, color: AppColors.secondary, size: 22),
+                      child: Icon(
+                        isBranch ? Icons.storefront_outlined : Icons.edit_outlined,
+                        color: AppColors.secondary,
+                        size: 22,
+                      ),
                     ),
                     const SizedBox(width: 12),
-                    const Expanded(
+                    Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Edit Shop Profile',
-                            style: TextStyle(
+                            isBranch ? 'Edit Branch Profile' : 'Edit Shop Profile',
+                            style: const TextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.w800,
                               color: AppColors.textPrimary,
                             ),
                           ),
                           Text(
-                            'Update your shop information',
-                            style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                            isBranch
+                                ? 'Branch of ${parentMainShop?.name ?? "Main Shop"}'
+                                : 'Update your main shop information',
+                            style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
                           ),
                         ],
                       ),
@@ -421,16 +673,19 @@ class _EditShopDialogState extends State<EditShopDialog> {
                 ),
                 const SizedBox(height: 20),
 
-                // Shop Name
-                const Text('Shop Name *', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                // Shop / Branch Name
+                Text(
+                  isBranch ? 'Branch Name *' : 'Shop Name *',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
                 const SizedBox(height: 6),
                 TextFormField(
                   controller: _nameController,
-                  decoration: const InputDecoration(
-                    hintText: 'e.g. Sunrise Mini Mart',
-                    prefixIcon: Icon(Icons.business_outlined, size: 20),
+                  decoration: InputDecoration(
+                    hintText: isBranch ? 'e.g. Westlands Branch' : 'e.g. Sunrise Mini Mart',
+                    prefixIcon: const Icon(Icons.business_outlined, size: 20),
                   ),
-                  validator: (v) => (v == null || v.trim().isEmpty) ? 'Shop name is required' : null,
+                  validator: (v) => (v == null || v.trim().isEmpty) ? 'Name is required' : null,
                 ),
                 const SizedBox(height: 14),
 
@@ -501,7 +756,151 @@ class _EditShopDialogState extends State<EditShopDialog> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 24),
+                const SizedBox(height: 20),
+
+                // ── Branches Section (Only for Main Shops) ────────────────
+                if (!isBranch && widget.shop.id != null) ...[
+                  const Divider(color: AppColors.borderDefault),
+                  const SizedBox(height: 8),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'SHOP BRANCHES',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.5,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: () async {
+                          final newBranch = await CreateBranchDialog.show(context, widget.shop);
+                          if (newBranch != null && mounted) {
+                            setState(() {});
+                          }
+                        },
+                        icon: const Icon(Icons.add, size: 16),
+                        label: const Text(
+                          'Add Branch',
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                        ),
+                        style: TextButton.styleFrom(
+                          foregroundColor: AppColors.emeraldPrimary,
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+
+                  if (branches.isEmpty)
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: const Center(
+                        child: Text(
+                          'No branches set up yet for this shop.\nTap "+ Add Branch" to add branch outlets.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                        ),
+                      ),
+                    )
+                  else
+                    ...branches.map((b) {
+                      final isCurrentActive = modeService.activeShop?.id == b.id;
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 6),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: isCurrentActive ? const Color(0xFFF0FDFA) : Colors.white,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: isCurrentActive ? const Color(0xFF0F766E) : const Color(0xFFE2E8F0),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 32,
+                              height: 32,
+                              decoration: BoxDecoration(
+                                color: isCurrentActive ? const Color(0xFF0F766E) : const Color(0xFFF1F5F9),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Icon(
+                                Icons.storefront_rounded,
+                                size: 18,
+                                color: isCurrentActive ? Colors.white : const Color(0xFF0F766E),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    b.name,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: isCurrentActive ? const Color(0xFF0F766E) : AppColors.textPrimary,
+                                    ),
+                                  ),
+                                  Text(
+                                    b.location.isNotEmpty ? b.location : 'Branch outlet',
+                                    style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (!isCurrentActive)
+                              TextButton(
+                                onPressed: () {
+                                  modeService.switchToBranch(b);
+                                  Navigator.pop(context, b);
+                                },
+                                style: TextButton.styleFrom(
+                                  foregroundColor: AppColors.emeraldPrimary,
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                ),
+                                child: const Text('Switch', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                              )
+                            else
+                              const Icon(Icons.check_circle_rounded, color: Color(0xFF0F766E), size: 18),
+                          ],
+                        ),
+                      );
+                    }),
+                  const SizedBox(height: 12),
+                ],
+
+                // If currently editing a branch, show switch back to main shop button
+                if (isBranch && parentMainShop != null) ...[
+                  const Divider(color: AppColors.borderDefault),
+                  const SizedBox(height: 6),
+                  Center(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        modeService.switchToMainShop();
+                        Navigator.pop(context, parentMainShop);
+                      },
+                      icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                      label: Text('Switch back to Main Shop (${parentMainShop.name})'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.emeraldPrimary,
+                        side: const BorderSide(color: Color(0xFF0F766E)),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
 
                 // Save / Cancel Actions
                 Row(
@@ -539,7 +938,7 @@ class _EditShopDialogState extends State<EditShopDialog> {
                 const Divider(color: AppColors.borderDefault),
                 const SizedBox(height: 4),
 
-                // Danger Zone — Delete Shop
+                // Danger Zone — Delete Shop / Branch
                 Center(
                   child: TextButton.icon(
                     onPressed: (_isSubmitting || _isDeleting) ? null : _confirmDelete,
@@ -550,7 +949,10 @@ class _EditShopDialogState extends State<EditShopDialog> {
                             child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.error),
                           )
                         : const Icon(Icons.delete_forever_outlined, size: 18, color: AppColors.error),
-                    label: const Text('Delete This Shop', style: TextStyle(color: AppColors.error, fontSize: 13)),
+                    label: Text(
+                      isBranch ? 'Delete This Branch' : 'Delete Main Shop',
+                      style: const TextStyle(color: AppColors.error, fontSize: 13),
+                    ),
                   ),
                 ),
               ],
@@ -561,7 +963,12 @@ class _EditShopDialogState extends State<EditShopDialog> {
     );
   }
 }
-/// Modal bottom sheet to switch between shops or change to Administrator
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Switch Shop & Branch Sheet
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Modal bottom sheet to switch between the Main Shop and its Branches
 class SwitchShopSheet extends StatelessWidget {
   const SwitchShopSheet({super.key});
 
@@ -577,8 +984,9 @@ class SwitchShopSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final modeService = AppModeService.instance;
-    final shops = modeService.allShops;
     final activeShop = modeService.activeShop;
+    final mainShop = modeService.currentMainShop;
+    final branches = modeService.currentBranches;
 
     return Container(
       decoration: const BoxDecoration(
@@ -605,65 +1013,114 @@ class SwitchShopSheet extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text(
-                  'Switch Profile / Shop',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.textPrimary,
+                const Expanded(
+                  child: Text(
+                    'Switch Store / Branch',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.textPrimary,
+                    ),
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                TextButton.icon(
-                  onPressed: () async {
-                    Navigator.pop(context);
-                    await CreateShopDialog.show(context);
-                  },
-                  icon: const Icon(Icons.add, size: 18),
-                  label: const Text('New Shop'),
-                  style: TextButton.styleFrom(foregroundColor: AppColors.secondary),
-                ),
+                if (mainShop != null)
+                  TextButton.icon(
+                    onPressed: () async {
+                      Navigator.pop(context);
+                      await CreateBranchDialog.show(context, mainShop);
+                    },
+                    icon: const Icon(Icons.add, size: 18),
+                    label: const Text('Add Branch'),
+                    style: TextButton.styleFrom(foregroundColor: AppColors.secondary),
+                  ),
               ],
             ),
             const Text(
-              'Select an active shop session or switch to Administrator',
+              'Switch between your main shop and registered branch outlets',
               style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
             ),
             const SizedBox(height: 16),
 
-            // Administrator Option
-            ListTile(
-              onTap: () {
-                Navigator.pop(context);
-                modeService.switchToAdmin();
-              },
-              leading: Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: AppColors.tagCoralBg,
-                  borderRadius: BorderRadius.circular(10),
+            // ── Main Shop Entry ──────────────────────────────────────────
+            if (mainShop != null) ...[
+              const Text(
+                'MAIN SHOP ACCOUNT',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.5,
+                  color: AppColors.textMuted,
                 ),
-                child: const Icon(Icons.admin_panel_settings_rounded, color: AppColors.primary, size: 22),
               ),
-              title: const Text(
-                'Administrator Portal',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+              const SizedBox(height: 6),
+              ListTile(
+                onTap: () {
+                  Navigator.pop(context);
+                  modeService.switchToMainShop();
+                },
+                leading: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: (activeShop?.id == mainShop.id) ? AppColors.secondary : AppColors.tagVioletBg,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(
+                    Icons.store_mall_directory_rounded,
+                    color: (activeShop?.id == mainShop.id) ? Colors.white : AppColors.secondary,
+                    size: 22,
+                  ),
+                ),
+                title: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        mainShop.name,
+                        style: TextStyle(
+                          fontWeight: (activeShop?.id == mainShop.id) ? FontWeight.w800 : FontWeight.w600,
+                          fontSize: 14,
+                          color: AppColors.textPrimary,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF0FDFA),
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(color: const Color(0xFF99F6E4)),
+                      ),
+                      child: const Text(
+                        'MAIN STORE',
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF0F766E),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                subtitle: Text(
+                  '${mainShop.location.isEmpty ? "HQ" : mainShop.location} (${mainShop.currency})',
+                  style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: (activeShop?.id == mainShop.id)
+                    ? const Icon(Icons.check_circle, color: AppColors.secondary)
+                    : null,
+                tileColor: (activeShop?.id == mainShop.id) ? AppColors.tagVioletBg.withValues(alpha: 0.5) : null,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
-              subtitle: const Text('Manage master FMCG catalog, scans & backups', style: TextStyle(fontSize: 11)),
-              trailing: modeService.isAdmin
-                  ? const Icon(Icons.check_circle, color: AppColors.primary)
-                  : const Icon(Icons.chevron_right, color: AppColors.textMuted),
-              tileColor: modeService.isAdmin ? AppColors.tagCoralBg.withValues(alpha: 0.4) : null,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-            ),
+              const SizedBox(height: 12),
+            ],
 
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 8),
-              child: Divider(color: AppColors.borderDefault),
-            ),
-
+            // ── Branches of this Main Shop ───────────────────────────────
             const Text(
-              'YOUR REGISTERED SHOPS',
+              'BRANCHES & OUTLETS',
               style: TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w800,
@@ -671,52 +1128,93 @@ class SwitchShopSheet extends StatelessWidget {
                 color: AppColors.textMuted,
               ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
 
-            if (shops.isEmpty) ...[
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 16),
-                child: Text('No shops registered yet. Click "New Shop" above to open one.'),
+            if (branches.isEmpty) ...[
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                margin: const EdgeInsets.only(bottom: 8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.info_outline_rounded, color: Color(0xFF94A3B8), size: 18),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Text(
+                        'No branches set up yet. Tap "+ Add Branch" above to add branch outlets.',
+                        style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ] else ...[
-              ...shops.map((s) {
-                final isSelected = modeService.isShopOwner && activeShop?.id == s.id;
+              ...branches.map((b) {
+                final isSelected = (activeShop?.id == b.id);
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 6),
                   child: ListTile(
                     onTap: () {
                       Navigator.pop(context);
-                      modeService.switchToShop(s);
+                      modeService.switchToBranch(b);
                     },
                     leading: Container(
                       width: 40,
                       height: 40,
                       decoration: BoxDecoration(
-                        color: isSelected ? AppColors.secondary : AppColors.tagVioletBg,
+                        color: isSelected ? const Color(0xFF0F766E) : const Color(0xFFF1F5F9),
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: Icon(
                         Icons.storefront_rounded,
-                        color: isSelected ? Colors.white : AppColors.secondary,
+                        color: isSelected ? Colors.white : const Color(0xFF0F766E),
                         size: 22,
                       ),
                     ),
-                    title: Text(
-                      s.name,
-                      style: TextStyle(
-                        fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                        fontSize: 14,
-                        color: AppColors.textPrimary,
-                      ),
+                    title: Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            b.name,
+                            style: TextStyle(
+                              fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                              fontSize: 14,
+                              color: AppColors.textPrimary,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF1F5F9),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: const Text(
+                            'BRANCH',
+                            style: TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     subtitle: Text(
-                      '${s.ownerName} • ${s.location.isEmpty ? 'Kenya' : s.location} (${s.currency})',
+                      '${b.location.isEmpty ? "Branch Outlet" : b.location} • ${b.currency}',
                       style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                      overflow: TextOverflow.ellipsis,
                     ),
                     trailing: isSelected
-                        ? const Icon(Icons.check_circle, color: AppColors.secondary)
+                        ? const Icon(Icons.check_circle, color: Color(0xFF0F766E))
                         : null,
-                    tileColor: isSelected ? AppColors.tagVioletBg.withValues(alpha: 0.5) : null,
+                    tileColor: isSelected ? const Color(0xFFF0FDFA) : null,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                   ),
                 );

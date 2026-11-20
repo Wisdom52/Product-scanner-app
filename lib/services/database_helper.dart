@@ -6,6 +6,8 @@ import '../models/scan_record.dart';
 import '../models/shop.dart';
 import '../models/shop_item.dart';
 import '../models/sale.dart';
+import '../models/customer_debt.dart';
+import '../models/shop_expense.dart';
 
 /// Summary result of an external product import transaction
 class ImportResult {
@@ -48,6 +50,94 @@ class DatabaseHelper {
       version: 2,
       onCreate: _createDB,
       onUpgrade: _onUpgradeDB,
+      onOpen: (db) async {
+        try {
+          await db.execute('ALTER TABLE shops ADD COLUMN parent_id INTEGER;');
+        } catch (_) {}
+        try {
+          await db.execute('ALTER TABLE shop_inventory ADD COLUMN discount_price REAL;');
+        } catch (_) {}
+        try {
+          await db.execute('ALTER TABLE shop_inventory ADD COLUMN is_offer_active INTEGER DEFAULT 0;');
+        } catch (_) {}
+        try {
+          await db.execute('ALTER TABLE shop_inventory ADD COLUMN offer_label TEXT;');
+        } catch (_) {}
+        try {
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS product_requests (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              barcode TEXT NOT NULL,
+              name TEXT NOT NULL,
+              brand TEXT NOT NULL,
+              category TEXT NOT NULL,
+              unit_size TEXT NOT NULL,
+              shop_id INTEGER,
+              shop_name TEXT,
+              notes TEXT,
+              status TEXT DEFAULT 'pending',
+              created_at TEXT NOT NULL
+            );
+          ''');
+        } catch (_) {}
+        try {
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS customer_debts (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              shop_id INTEGER NOT NULL,
+              sale_id INTEGER,
+              receipt_number TEXT,
+              customer_name TEXT NOT NULL,
+              customer_phone TEXT,
+              total_amount REAL NOT NULL,
+              amount_paid REAL NOT NULL DEFAULT 0.0,
+              status TEXT NOT NULL DEFAULT 'unpaid',
+              due_date TEXT,
+              notes TEXT,
+              created_at TEXT NOT NULL,
+              reconciled_at TEXT,
+              FOREIGN KEY (shop_id) REFERENCES shops (id) ON DELETE CASCADE
+            );
+          ''');
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS debt_payments (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              debt_id INTEGER NOT NULL,
+              amount REAL NOT NULL,
+              payment_method TEXT DEFAULT 'Cash',
+              notes TEXT,
+              paid_at TEXT NOT NULL,
+              FOREIGN KEY (debt_id) REFERENCES customer_debts (id) ON DELETE CASCADE
+            );
+          ''');
+          await db.execute('''
+            CREATE INDEX IF NOT EXISTS idx_customer_debts_shop ON customer_debts (shop_id);
+          ''');
+          await db.execute('''
+            CREATE INDEX IF NOT EXISTS idx_customer_debts_status ON customer_debts (status);
+          ''');
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS shop_expenses (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              shop_id INTEGER NOT NULL,
+              title TEXT NOT NULL,
+              amount REAL NOT NULL,
+              category TEXT NOT NULL,
+              payment_method TEXT NOT NULL DEFAULT 'Cash',
+              expense_date TEXT NOT NULL,
+              notes TEXT,
+              created_at TEXT NOT NULL,
+              FOREIGN KEY (shop_id) REFERENCES shops (id) ON DELETE CASCADE
+            );
+          ''');
+          await db.execute('''
+            CREATE INDEX IF NOT EXISTS idx_shop_expenses_shop ON shop_expenses (shop_id);
+          ''');
+          await db.execute('''
+            CREATE INDEX IF NOT EXISTS idx_shop_expenses_date ON shop_expenses (expense_date);
+          ''');
+        } catch (_) {}
+      },
     );
   }
 
@@ -82,7 +172,7 @@ class DatabaseHelper {
       )
     ''');
 
-    // 3. Shops table: Retailer accounts
+    // 3. Shops table: Retailer accounts (main shops and branches)
     await db.execute('''
       CREATE TABLE shops (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -91,6 +181,7 @@ class DatabaseHelper {
         phone TEXT,
         location TEXT,
         currency TEXT DEFAULT 'KES',
+        parent_id INTEGER,
         created_at TEXT NOT NULL
       )
     ''');
@@ -104,6 +195,9 @@ class DatabaseHelper {
         barcode TEXT NOT NULL,
         selling_price REAL NOT NULL,
         cost_price REAL DEFAULT 0.0,
+        discount_price REAL,
+        is_offer_active INTEGER DEFAULT 0,
+        offer_label TEXT,
         stock_quantity INTEGER NOT NULL DEFAULT 0,
         low_stock_threshold INTEGER DEFAULT 5,
         shelf_location TEXT,
@@ -151,6 +245,64 @@ class DatabaseHelper {
       )
     ''');
 
+    // 7. Customer Debts & Credit table
+    await db.execute('''
+      CREATE TABLE customer_debts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        shop_id INTEGER NOT NULL,
+        sale_id INTEGER,
+        receipt_number TEXT,
+        customer_name TEXT NOT NULL,
+        customer_phone TEXT,
+        total_amount REAL NOT NULL,
+        amount_paid REAL NOT NULL DEFAULT 0.0,
+        status TEXT NOT NULL DEFAULT 'unpaid',
+        due_date TEXT,
+        notes TEXT,
+        created_at TEXT NOT NULL,
+        reconciled_at TEXT,
+        FOREIGN KEY (shop_id) REFERENCES shops (id) ON DELETE CASCADE
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE debt_payments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        debt_id INTEGER NOT NULL,
+        amount REAL NOT NULL,
+        payment_method TEXT DEFAULT 'Cash',
+        notes TEXT,
+        paid_at TEXT NOT NULL,
+        FOREIGN KEY (debt_id) REFERENCES customer_debts (id) ON DELETE CASCADE
+      )
+    ''');
+
+    await db.execute('''
+      CREATE INDEX idx_customer_debts_shop ON customer_debts (shop_id);
+    ''');
+
+    await db.execute('''
+      CREATE TABLE shop_expenses (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        shop_id INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        amount REAL NOT NULL,
+        category TEXT NOT NULL,
+        payment_method TEXT NOT NULL DEFAULT 'Cash',
+        expense_date TEXT NOT NULL,
+        notes TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (shop_id) REFERENCES shops (id) ON DELETE CASCADE
+      )
+    ''');
+
+    await db.execute('''
+      CREATE INDEX idx_shop_expenses_shop ON shop_expenses (shop_id);
+    ''');
+    await db.execute('''
+      CREATE INDEX idx_shop_expenses_date ON shop_expenses (expense_date);
+    ''');
+
     // Pre-seed popular Kenyan FMCG products for demonstration
     await _seedInitialProducts(db);
     // Pre-seed a demo shop with initial inventory
@@ -168,6 +320,7 @@ class DatabaseHelper {
           phone TEXT,
           location TEXT,
           currency TEXT DEFAULT 'KES',
+          parent_id INTEGER,
           created_at TEXT NOT NULL
         )
       ''');
@@ -180,6 +333,9 @@ class DatabaseHelper {
           barcode TEXT NOT NULL,
           selling_price REAL NOT NULL,
           cost_price REAL DEFAULT 0.0,
+          discount_price REAL,
+          is_offer_active INTEGER DEFAULT 0,
+          offer_label TEXT,
           stock_quantity INTEGER NOT NULL DEFAULT 0,
           low_stock_threshold INTEGER DEFAULT 5,
           shelf_location TEXT,
@@ -431,6 +587,22 @@ class DatabaseHelper {
     return null;
   }
 
+  /// Search a product by database primary key ID
+  Future<Product?> getProductById(int id) async {
+    final db = await instance.database;
+    final results = await db.query(
+      'products',
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+
+    if (results.isNotEmpty) {
+      return Product.fromMap(results.first);
+    }
+    return null;
+  }
+
   /// Check if a barcode already exists in the master database
   Future<bool> barcodeExists(String barcode) async {
     final db = await instance.database;
@@ -571,6 +743,7 @@ class DatabaseHelper {
     String? searchQuery,
     String? category,
     String sortBy = 'name_asc',
+    int? limit,
   }) async {
     final db = await instance.database;
 
@@ -610,6 +783,7 @@ class DatabaseHelper {
       where: whereClauses.isEmpty ? null : whereClauses.join(' AND '),
       whereArgs: whereArgs.isEmpty ? null : whereArgs,
       orderBy: orderBy,
+      limit: limit,
     );
 
     return results.map((map) => Product.fromMap(map)).toList();
@@ -691,11 +865,36 @@ class DatabaseHelper {
   // --- Shop Accounts Operations ---
   // ==========================================
 
-  /// Retrieve all registered shops
-  Future<List<Shop>> getShops() async {
+  /// Retrieve registered shops, with optional filtering for main shops or specific branch parent
+  Future<List<Shop>> getShops({bool? onlyMainShops, int? parentId}) async {
     final db = await instance.database;
-    final results = await db.query('shops', orderBy: 'name ASC');
+    String? where;
+    List<dynamic>? whereArgs;
+
+    if (onlyMainShops == true) {
+      where = 'parent_id IS NULL';
+    } else if (parentId != null) {
+      where = 'parent_id = ?';
+      whereArgs = [parentId];
+    }
+
+    final results = await db.query(
+      'shops',
+      where: where,
+      whereArgs: whereArgs,
+      orderBy: 'name ASC',
+    );
     return results.map((map) => Shop.fromMap(map)).toList();
+  }
+
+  /// Retrieve branches belonging to a specific main shop
+  Future<List<Shop>> getBranches(int mainShopId) async {
+    return await getShops(parentId: mainShopId);
+  }
+
+  /// Retrieve only main shops (accounts without a parent shop)
+  Future<List<Shop>> getMainShops() async {
+    return await getShops(onlyMainShops: true);
   }
 
   /// Retrieve a specific shop by ID
@@ -738,6 +937,52 @@ class DatabaseHelper {
   }
 
   // ==========================================
+  // --- Product Review Requests (to Admin) ---
+  // ==========================================
+
+  /// Insert a merchant request for a missing product to be reviewed by the admin
+  Future<int> insertProductRequest(Map<String, dynamic> request) async {
+    final db = await instance.database;
+    return await db.insert('product_requests', {
+      'barcode': (request['barcode'] as String? ?? '').trim(),
+      'name': (request['name'] as String? ?? '').trim(),
+      'brand': (request['brand'] as String? ?? 'General').trim(),
+      'category': (request['category'] as String? ?? 'Food & Staples').trim(),
+      'unit_size': (request['unit_size'] as String? ?? 'Standard').trim(),
+      'shop_id': request['shop_id'] as int?,
+      'shop_name': (request['shop_name'] as String? ?? '').trim(),
+      'notes': (request['notes'] as String? ?? '').trim(),
+      'status': 'pending',
+      'created_at': DateTime.now().toIso8601String(),
+    });
+  }
+
+  /// Retrieve all pending product review requests
+  Future<List<Map<String, dynamic>>> getProductRequests({String? status}) async {
+    final db = await instance.database;
+    String? where;
+    List<dynamic>? whereArgs;
+
+    if (status != null) {
+      where = 'status = ?';
+      whereArgs = [status];
+    }
+
+    return await db.query(
+      'product_requests',
+      where: where,
+      whereArgs: whereArgs,
+      orderBy: 'created_at DESC',
+    );
+  }
+
+  /// Delete a product request
+  Future<int> deleteProductRequest(int id) async {
+    final db = await instance.database;
+    return await db.delete('product_requests', where: 'id = ?', whereArgs: [id]);
+  }
+
+  // ==========================================
   // --- Shop Inventory Operations (MERCHANT) ---
   // ==========================================
 
@@ -770,6 +1015,8 @@ class DatabaseHelper {
       whereClauses.add('si.stock_quantity <= 0');
     } else if (stockFilter == 'in_stock') {
       whereClauses.add('si.stock_quantity > 0');
+    } else if (stockFilter == 'on_offer') {
+      whereClauses.add('si.is_offer_active = 1 AND si.discount_price IS NOT NULL AND si.discount_price > 0 AND si.discount_price < si.selling_price');
     }
 
     final query = '''
@@ -779,6 +1026,9 @@ class DatabaseHelper {
         si.barcode,
         si.selling_price,
         si.cost_price,
+        si.discount_price,
+        si.is_offer_active,
+        si.offer_label,
         si.stock_quantity,
         si.low_stock_threshold,
         si.shelf_location,
@@ -808,6 +1058,9 @@ class DatabaseHelper {
         si.barcode,
         si.selling_price,
         si.cost_price,
+        si.discount_price,
+        si.is_offer_active,
+        si.offer_label,
         si.stock_quantity,
         si.low_stock_threshold,
         si.shelf_location,
@@ -836,6 +1089,9 @@ class DatabaseHelper {
     required String barcode,
     required double sellingPrice,
     double costPrice = 0.0,
+    double? discountPrice,
+    bool isOfferActive = false,
+    String? offerLabel,
     required int stockQuantity,
     int lowStockThreshold = 5,
     String shelfLocation = '',
@@ -851,11 +1107,14 @@ class DatabaseHelper {
 
     return await db.rawInsert('''
       INSERT INTO shop_inventory (
-        shop_id, barcode, selling_price, cost_price, stock_quantity, low_stock_threshold, shelf_location, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        shop_id, barcode, selling_price, cost_price, discount_price, is_offer_active, offer_label, stock_quantity, low_stock_threshold, shelf_location, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(shop_id, barcode) DO UPDATE SET
         selling_price = excluded.selling_price,
         cost_price = excluded.cost_price,
+        discount_price = excluded.discount_price,
+        is_offer_active = excluded.is_offer_active,
+        offer_label = excluded.offer_label,
         stock_quantity = excluded.stock_quantity,
         low_stock_threshold = excluded.low_stock_threshold,
         shelf_location = excluded.shelf_location,
@@ -865,6 +1124,9 @@ class DatabaseHelper {
       barcode.trim(),
       sellingPrice,
       costPrice,
+      discountPrice,
+      isOfferActive ? 1 : 0,
+      offerLabel?.trim(),
       stockQuantity,
       lowStockThreshold,
       shelfLocation.trim(),
@@ -905,6 +1167,9 @@ class DatabaseHelper {
         si.barcode,
         si.selling_price,
         si.cost_price,
+        si.discount_price,
+        si.is_offer_active,
+        si.offer_label,
         si.stock_quantity,
         si.low_stock_threshold,
         si.shelf_location,
@@ -1159,6 +1424,311 @@ class DatabaseHelper {
     final res = await db.rawQuery(query, [shopId, shopId, startStr]);
     if (res.isNotEmpty) return res.first;
     return null;
+  }
+
+  // ── Customer Debts & Credit Management ─────────────────────────────────────
+
+  /// Create a new customer debt entry (when buying on credit at Cashier)
+  Future<CustomerDebt> createCustomerDebt({
+    required int shopId,
+    int? saleId,
+    String? receiptNumber,
+    required String customerName,
+    String? customerPhone,
+    required double totalAmount,
+    double initialDeposit = 0.0,
+    DateTime? dueDate,
+    String? notes,
+  }) async {
+    final db = await instance.database;
+    final now = DateTime.now();
+    final deposit = initialDeposit.clamp(0.0, totalAmount);
+    final status = deposit >= totalAmount ? 'reconciled' : (deposit > 0 ? 'partially_paid' : 'unpaid');
+    final reconciledAt = status == 'reconciled' ? now : null;
+
+    final debtId = await db.insert('customer_debts', {
+      'shop_id': shopId,
+      'sale_id': saleId,
+      'receipt_number': receiptNumber,
+      'customer_name': customerName.trim(),
+      'customer_phone': customerPhone?.trim(),
+      'total_amount': totalAmount,
+      'amount_paid': deposit,
+      'status': status,
+      'due_date': dueDate?.toIso8601String(),
+      'notes': notes?.trim(),
+      'created_at': now.toIso8601String(),
+      'reconciled_at': reconciledAt?.toIso8601String(),
+    });
+
+    if (deposit > 0) {
+      await db.insert('debt_payments', {
+        'debt_id': debtId,
+        'amount': deposit,
+        'payment_method': 'Cash',
+        'notes': 'Initial deposit at cashier checkout',
+        'paid_at': now.toIso8601String(),
+      });
+    }
+
+    return CustomerDebt(
+      id: debtId,
+      shopId: shopId,
+      saleId: saleId,
+      receiptNumber: receiptNumber,
+      customerName: customerName.trim(),
+      customerPhone: customerPhone?.trim(),
+      totalAmount: totalAmount,
+      amountPaid: deposit,
+      status: status,
+      dueDate: dueDate,
+      notes: notes?.trim(),
+      createdAt: now,
+      reconciledAt: reconciledAt,
+    );
+  }
+
+  /// Get all customer debts for a shop with optional status filter ('unpaid', 'partially_paid', 'reconciled', or 'active')
+  Future<List<CustomerDebt>> getCustomerDebts(int shopId, {String? status}) async {
+    final db = await instance.database;
+    String where = 'shop_id = ?';
+    List<dynamic> whereArgs = [shopId];
+
+    if (status != null && status.isNotEmpty && status != 'All') {
+      if (status == 'active') {
+        where += " AND status IN ('unpaid', 'partially_paid')";
+      } else {
+        where += ' AND status = ?';
+        whereArgs.add(status);
+      }
+    }
+
+    final result = await db.query(
+      'customer_debts',
+      where: where,
+      whereArgs: whereArgs,
+      orderBy: 'created_at DESC',
+    );
+
+    return result.map((m) => CustomerDebt.fromMap(m)).toList();
+  }
+
+  /// Get customer debt by ID
+  Future<CustomerDebt?> getCustomerDebtById(int id) async {
+    final db = await instance.database;
+    final res = await db.query('customer_debts', where: 'id = ?', whereArgs: [id]);
+    if (res.isNotEmpty) return CustomerDebt.fromMap(res.first);
+    return null;
+  }
+
+  /// Get all payments made against a debt
+  Future<List<DebtPayment>> getDebtPayments(int debtId) async {
+    final db = await instance.database;
+    final res = await db.query(
+      'debt_payments',
+      where: 'debt_id = ?',
+      whereArgs: [debtId],
+      orderBy: 'paid_at DESC',
+    );
+    return res.map((m) => DebtPayment.fromMap(m)).toList();
+  }
+
+  /// Record payment against a debt and reconcile if fully paid
+  Future<CustomerDebt> recordDebtPayment({
+    required int debtId,
+    required double amount,
+    String paymentMethod = 'Cash',
+    String? notes,
+  }) async {
+    final db = await instance.database;
+    final now = DateTime.now();
+
+    return await db.transaction<CustomerDebt>((txn) async {
+      final rows = await txn.query('customer_debts', where: 'id = ?', whereArgs: [debtId]);
+      if (rows.isEmpty) throw Exception('Debt record not found');
+
+      final debt = CustomerDebt.fromMap(rows.first);
+      final newAmountPaid = (debt.amountPaid + amount).clamp(0.0, debt.totalAmount);
+      final isCleared = (debt.totalAmount - newAmountPaid) <= 0.001;
+      final newStatus = isCleared ? 'reconciled' : 'partially_paid';
+      final reconciledAt = isCleared ? (debt.reconciledAt ?? now) : null;
+
+      // 1. Insert payment record
+      await txn.insert('debt_payments', {
+        'debt_id': debtId,
+        'amount': amount,
+        'payment_method': paymentMethod,
+        'notes': notes?.trim(),
+        'paid_at': now.toIso8601String(),
+      });
+
+      // 2. Update customer debt row
+      await txn.update(
+        'customer_debts',
+        {
+          'amount_paid': newAmountPaid,
+          'status': newStatus,
+          'reconciled_at': reconciledAt?.toIso8601String(),
+        },
+        where: 'id = ?',
+        whereArgs: [debtId],
+      );
+
+      return debt.copyWith(
+        amountPaid: newAmountPaid,
+        status: newStatus,
+        reconciledAt: reconciledAt,
+      );
+    });
+  }
+
+  /// Reconcile a debt in full
+  Future<CustomerDebt> reconcileDebtInFull({
+    required int debtId,
+    String paymentMethod = 'Cash',
+    String? notes,
+  }) async {
+    final debt = await getCustomerDebtById(debtId);
+    if (debt == null) throw Exception('Debt record not found');
+    final remaining = debt.remainingAmount;
+    if (remaining <= 0) return debt;
+    return await recordDebtPayment(
+      debtId: debtId,
+      amount: remaining,
+      paymentMethod: paymentMethod,
+      notes: notes ?? 'Cleared in full',
+    );
+  }
+
+  /// Get total outstanding unpaid/partially paid credit debt for a shop
+  Future<double> getTotalOutstandingDebt(int shopId) async {
+    final db = await instance.database;
+    final res = await db.rawQuery('''
+      SELECT SUM(total_amount - amount_paid) as outstanding
+      FROM customer_debts
+      WHERE shop_id = ? AND status IN ('unpaid', 'partially_paid')
+    ''', [shopId]);
+
+    if (res.isNotEmpty && res.first['outstanding'] != null) {
+      return (res.first['outstanding'] as num).toDouble();
+    }
+    return 0.0;
+  }
+
+  /// Get total number of active unpaid/partially paid debts
+  Future<int> getUnpaidDebtsCount(int shopId) async {
+    final db = await instance.database;
+    final res = await db.rawQuery('''
+      SELECT COUNT(*) as count
+      FROM customer_debts
+      WHERE shop_id = ? AND status IN ('unpaid', 'partially_paid')
+    ''', [shopId]);
+
+    if (res.isNotEmpty && res.first['count'] != null) {
+      return (res.first['count'] as num).toInt();
+    }
+    return 0;
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // SHOP EXPENSES & MANAGEMENT
+  // ══════════════════════════════════════════════════════════════════════════
+
+  /// Record a new shop operating expense
+  Future<ShopExpense> createExpense(ShopExpense expense) async {
+    final db = await instance.database;
+    final id = await db.insert('shop_expenses', expense.toMap());
+    return expense.copyWith(id: id);
+  }
+
+  /// Get shop expenses with optional date range and category filtering
+  Future<List<ShopExpense>> getExpenses({
+    required int shopId,
+    DateTime? startDate,
+    DateTime? endDate,
+    String? category,
+  }) async {
+    final db = await instance.database;
+    final whereClauses = <String>['shop_id = ?'];
+    final whereArgs = <dynamic>[shopId];
+
+    if (startDate != null) {
+      whereClauses.add('expense_date >= ?');
+      whereArgs.add(startDate.toIso8601String());
+    }
+
+    if (endDate != null) {
+      whereClauses.add('expense_date <= ?');
+      whereArgs.add(endDate.toIso8601String());
+    }
+
+    if (category != null && category.isNotEmpty && category != 'All') {
+      whereClauses.add('category = ?');
+      whereArgs.add(category);
+    }
+
+    final res = await db.query(
+      'shop_expenses',
+      where: whereClauses.join(' AND '),
+      whereArgs: whereArgs,
+      orderBy: 'expense_date DESC, id DESC',
+    );
+
+    return res.map((m) => ShopExpense.fromMap(m)).toList();
+  }
+
+  /// Update an existing shop expense
+  Future<int> updateExpense(ShopExpense expense) async {
+    if (expense.id == null) return 0;
+    final db = await instance.database;
+    return await db.update(
+      'shop_expenses',
+      expense.toMap(),
+      where: 'id = ?',
+      whereArgs: [expense.id],
+    );
+  }
+
+  /// Delete a shop expense by id
+  Future<int> deleteExpense(int expenseId) async {
+    final db = await instance.database;
+    return await db.delete(
+      'shop_expenses',
+      where: 'id = ?',
+      whereArgs: [expenseId],
+    );
+  }
+
+  /// Calculate total operating expenses for a given period
+  Future<double> getTotalExpenses({
+    required int shopId,
+    DateTime? startDate,
+    DateTime? endDate,
+  }) async {
+    final db = await instance.database;
+    final whereClauses = <String>['shop_id = ?'];
+    final whereArgs = <dynamic>[shopId];
+
+    if (startDate != null) {
+      whereClauses.add('expense_date >= ?');
+      whereArgs.add(startDate.toIso8601String());
+    }
+
+    if (endDate != null) {
+      whereClauses.add('expense_date <= ?');
+      whereArgs.add(endDate.toIso8601String());
+    }
+
+    final res = await db.rawQuery('''
+      SELECT SUM(amount) as total
+      FROM shop_expenses
+      WHERE ${whereClauses.join(' AND ')}
+    ''', whereArgs);
+
+    if (res.isNotEmpty && res.first['total'] != null) {
+      return (res.first['total'] as num).toDouble();
+    }
+    return 0.0;
   }
 
   /// Close database connection

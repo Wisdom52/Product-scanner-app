@@ -102,7 +102,7 @@ class AdminShopsScreenState extends State<AdminShopsScreen> {
         actions: [
           IconButton(
             tooltip: 'Add Shop',
-            icon: const Icon(Icons.add_business_rounded, color: AppColors.primary),
+            icon: const Icon(Icons.add_business_rounded, color: AppColors.emeraldPrimary),
             onPressed: () async {
               final newShop = await CreateShopDialog.show(context);
               if (newShop != null) {
@@ -227,6 +227,25 @@ class AdminShopsScreenState extends State<AdminShopsScreen> {
                                 child: Text(
                                   'Currency: ${s.currency}',
                                   style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.textSecondary),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: s.isBranch ? const Color(0xFFF1F5F9) : const Color(0xFFF0FDFA),
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(
+                                    color: s.isBranch ? const Color(0xFFCBD5E1) : const Color(0xFF99F6E4),
+                                  ),
+                                ),
+                                child: Text(
+                                  s.isBranch ? 'Branch' : 'Main Shop',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: s.isBranch ? const Color(0xFF475569) : const Color(0xFF0F766E),
+                                  ),
                                 ),
                               ),
                               const Spacer(),

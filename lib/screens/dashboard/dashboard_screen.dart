@@ -80,7 +80,7 @@ class DashboardScreenState extends State<DashboardScreen> {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator(color: AppColors.adminPrimary))
+          ? const Center(child: CircularProgressIndicator(color: AppColors.emeraldPrimary))
           : RefreshIndicator(
               color: AppColors.adminPrimary,
               onRefresh: refreshData,
@@ -102,7 +102,7 @@ class DashboardScreenState extends State<DashboardScreen> {
                           width: 36, height: 36,
                           decoration: BoxDecoration(
                             gradient: const LinearGradient(
-                              colors: [AppColors.adminPrimary, Color(0xFFFF9A7A)],
+                              colors: [AppColors.emeraldPrimary, AppColors.mintAccent],
                               begin: Alignment.topLeft, end: Alignment.bottomRight,
                             ),
                             borderRadius: BorderRadius.circular(10),
@@ -142,11 +142,11 @@ class DashboardScreenState extends State<DashboardScreen> {
                       Container(
                         margin: const EdgeInsets.only(right: 4),
                         decoration: BoxDecoration(
-                          color: AppColors.adminBgLight,
+                          color: AppColors.shopBgLight,
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: IconButton(
-                          icon: const Icon(Icons.refresh_rounded, size: 20, color: AppColors.adminPrimary),
+                          icon: const Icon(Icons.refresh_rounded, size: 20, color: AppColors.emeraldPrimary),
                           onPressed: refreshData, tooltip: 'Refresh',
                         ),
                       ),
@@ -175,7 +175,7 @@ class DashboardScreenState extends State<DashboardScreen> {
                           padding: const EdgeInsets.all(20),
                           decoration: BoxDecoration(
                             gradient: const LinearGradient(
-                              colors: [Color(0xFF1A1D3A), Color(0xFF2D2F6B)],
+                              colors: [Color(0xFF004D47), Color(0xFF0F766E)],
                               begin: Alignment.topLeft, end: Alignment.bottomRight,
                             ),
                             borderRadius: BorderRadius.circular(20),
@@ -204,7 +204,7 @@ class DashboardScreenState extends State<DashboardScreen> {
                                       child: Container(
                                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                                         decoration: BoxDecoration(
-                                          color: AppColors.adminPrimary,
+                                          color: AppColors.emeraldPrimary,
                                           borderRadius: BorderRadius.circular(10),
                                         ),
                                         child: const Row(
@@ -235,7 +235,7 @@ class DashboardScreenState extends State<DashboardScreen> {
                             Expanded(child: _statCard(
                               label: 'Products', value: '$_totalProducts',
                               icon: Icons.inventory_2_rounded,
-                              color: AppColors.adminPrimary, bg: AppColors.adminBgLight,
+                              color: AppColors.emeraldPrimary, bg: AppColors.shopBgLight,
                               onTap: () => widget.onNavigateTab(2),
                             )),
                             const SizedBox(width: 12),
@@ -258,7 +258,7 @@ class DashboardScreenState extends State<DashboardScreen> {
                           mainAxisSpacing: 10,
                           childAspectRatio: 0.9,
                           children: [
-                            _quickAction(Icons.qr_code_scanner_rounded, 'Scan', AppColors.adminPrimary, () => widget.onNavigateTab(1)),
+                            _quickAction(Icons.qr_code_scanner_rounded, 'Scan', AppColors.emeraldPrimary, () => widget.onNavigateTab(1)),
                             _quickAction(Icons.inventory_2_rounded, 'Catalog', AppColors.shopPrimary, () => widget.onNavigateTab(2)),
                             _quickAction(Icons.storefront_rounded, 'Shops', AppColors.amber, () => widget.onNavigateTab(3)),
                             _quickAction(Icons.backup_rounded, 'Backup', AppColors.green, () => widget.onNavigateTab(4)),
@@ -370,7 +370,7 @@ class DashboardScreenState extends State<DashboardScreen> {
           GestureDetector(
             onTap: onAction,
             child: Text(action,
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.adminPrimary)),
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.emeraldPrimary)),
           ),
       ],
     );
@@ -394,12 +394,12 @@ class DashboardScreenState extends State<DashboardScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
               decoration: BoxDecoration(
-                color: AppColors.adminBgLight,
+                color: AppColors.shopBgLight,
                 borderRadius: BorderRadius.circular(20),
               ),
               child: Text(p.category,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppColors.adminPrimary)),
+                  style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppColors.emeraldPrimary)),
             ),
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,

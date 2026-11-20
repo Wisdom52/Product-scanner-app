@@ -93,6 +93,10 @@ class ShopDashboardScreenState extends State<ShopDashboardScreen> {
   }
 
   void _showMerchantMenu() {
+    final modeService = AppModeService.instance;
+    final isBranch = widget.shop.isBranch;
+    final mainShop = modeService.currentMainShop;
+
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.white,
@@ -127,25 +131,37 @@ class ShopDashboardScreenState extends State<ShopDashboardScreen> {
                 title: Text(
                   widget.shop.name,
                   style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                  overflow: TextOverflow.ellipsis,
                 ),
                 subtitle: Text(
-                  '${widget.shop.location.isNotEmpty ? widget.shop.location : "Main"} • ${widget.shop.currency}',
+                  isBranch
+                      ? 'Branch of ${mainShop?.name ?? "Main"} • ${widget.shop.location.isNotEmpty ? widget.shop.location : widget.shop.currency}'
+                      : 'Main Store • ${widget.shop.location.isNotEmpty ? widget.shop.location : widget.shop.currency}',
                   style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
               const Divider(height: 20),
-              if (AppModeService.instance.allShops.length > 1)
+              ListTile(
+                leading: const Icon(Icons.swap_horiz_rounded, color: AppColors.emeraldPrimary),
+                title: const Text('Switch Branch / Store', style: TextStyle(fontWeight: FontWeight.w600)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  SwitchShopSheet.show(context);
+                },
+              ),
+              if (mainShop != null)
                 ListTile(
-                  leading: const Icon(Icons.swap_horiz_rounded, color: AppColors.emeraldPrimary),
-                  title: const Text('Switch Shop', style: TextStyle(fontWeight: FontWeight.w600)),
+                  leading: const Icon(Icons.add_business_outlined, color: AppColors.emeraldPrimary),
+                  title: const Text('Set Up New Branch', style: TextStyle(fontWeight: FontWeight.w600)),
                   onTap: () {
                     Navigator.pop(ctx);
-                    SwitchShopSheet.show(context);
+                    CreateBranchDialog.show(context, mainShop);
                   },
                 ),
               ListTile(
                 leading: const Icon(Icons.settings_outlined, color: AppColors.textPrimary),
-                title: const Text('Shop Settings', style: TextStyle(fontWeight: FontWeight.w600)),
+                title: const Text('Shop Settings & Profile', style: TextStyle(fontWeight: FontWeight.w600)),
                 onTap: () {
                   Navigator.pop(ctx);
                   widget.onEditShop?.call();
@@ -176,7 +192,10 @@ class ShopDashboardScreenState extends State<ShopDashboardScreen> {
     final margin = revenue > 0 ? ((profit / revenue) * 100) : 0.0;
     final todayFormatted = DateFormat('EEE, MMM d').format(DateTime.now());
     final ownerGreeting = widget.shop.ownerName.isNotEmpty ? widget.shop.ownerName : widget.shop.name;
-    final locationName = widget.shop.location.isNotEmpty ? widget.shop.location : 'Main';
+    final isBranch = widget.shop.isBranch;
+    final displayLocation = isBranch
+        ? 'Branch • ${widget.shop.location.isNotEmpty ? widget.shop.location : "Outlet"}'
+        : (widget.shop.location.isNotEmpty ? widget.shop.location : 'Main Store');
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FF),
@@ -220,7 +239,7 @@ class ShopDashboardScreenState extends State<ShopDashboardScreen> {
                       children: [
                         Flexible(
                           child: Text(
-                            '${widget.shop.name} • $locationName',
+                            '${widget.shop.name} • $displayLocation',
                             style: const TextStyle(
                               fontSize: 11,
                               color: AppColors.textSecondary,
@@ -285,7 +304,7 @@ class ShopDashboardScreenState extends State<ShopDashboardScreen> {
                           children: [
                             Flexible(
                               child: Text(
-                                'Good morning, $ownerGreeting',
+                                'Hello, $ownerGreeting',
                                 style: const TextStyle(
                                   fontSize: 20,
                                   fontWeight: FontWeight.w800,
@@ -461,11 +480,11 @@ class ShopDashboardScreenState extends State<ShopDashboardScreen> {
                                       color: const Color(0xFFDCE9FF),
                                       borderRadius: BorderRadius.circular(8),
                                     ),
-                                    child: const Icon(Icons.receipt_long_rounded, color: Color(0xFF565E74), size: 20),
+                                    child: const Icon(Icons.insights_rounded, color: Color(0xFF565E74), size: 20),
                                   ),
                                   const SizedBox(width: 8),
                                   const Text(
-                                    'Sales Report',
+                                    'Analytics',
                                     style: TextStyle(
                                       fontSize: 13,
                                       fontWeight: FontWeight.w700,

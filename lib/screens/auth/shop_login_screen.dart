@@ -29,9 +29,9 @@ class _ShopLoginScreenState extends State<ShopLoginScreen> {
   @override
   void initState() {
     super.initState();
-    final shops = AppModeService.instance.allShops;
-    if (shops.isNotEmpty) {
-      _selectedShop = shops.first;
+    final mainShops = AppModeService.instance.mainShops;
+    if (mainShops.isNotEmpty) {
+      _selectedShop = mainShops.first;
     }
   }
 
@@ -49,17 +49,20 @@ class _ShopLoginScreenState extends State<ShopLoginScreen> {
       _isLoading = true;
     });
 
-    final shops = AppModeService.instance.allShops;
+    final mainShops = AppModeService.instance.mainShops;
 
-    if (shops.isEmpty) {
+    if (mainShops.isEmpty) {
       setState(() {
         _isLoading = false;
-        _errorMessage = 'No Duka registered yet. Please register your Duka first.';
+        _errorMessage = 'No Duka registered yet. Please register your main shop first.';
       });
       return;
     }
 
-    final targetShop = _selectedShop ?? shops.first;
+    // Branches do not get a separate account; only main shop accounts can log in
+    final targetShop = (_selectedShop != null && _selectedShop!.isMainShop)
+        ? _selectedShop!
+        : mainShops.first;
 
     await Future.delayed(const Duration(milliseconds: 300));
 
@@ -75,8 +78,8 @@ class _ShopLoginScreenState extends State<ShopLoginScreen> {
   }
 
   void _showShopPicker() {
-    final shops = AppModeService.instance.allShops;
-    if (shops.isEmpty) {
+    final mainShops = AppModeService.instance.mainShops;
+    if (mainShops.isEmpty) {
       _openRegisterDuka();
       return;
     }
@@ -110,7 +113,7 @@ class _ShopLoginScreenState extends State<ShopLoginScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const Text(
-                    'Select Shop / Branch',
+                    'Select Shop Account',
                     style: TextStyle(
                       fontFamily: 'Plus Jakarta Sans',
                       fontSize: 17,
@@ -137,7 +140,7 @@ class _ShopLoginScreenState extends State<ShopLoginScreen> {
                 ],
               ),
               const SizedBox(height: 12),
-              ...shops.map((s) {
+              ...mainShops.map((s) {
                 final isSelected = (_selectedShop?.id == s.id);
                 return ListTile(
                   contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
@@ -196,11 +199,11 @@ class _ShopLoginScreenState extends State<ShopLoginScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final allShops = AppModeService.instance.allShops;
-    final displayShopName = _selectedShop != null
+    final mainShops = AppModeService.instance.mainShops;
+    final displayShopName = (_selectedShop != null && _selectedShop!.isMainShop)
         ? 'SP-${_selectedShop!.id ?? 8421} (${_selectedShop!.name}${_selectedShop!.location.isNotEmpty ? " - ${_selectedShop!.location}" : ""})'
-        : (allShops.isNotEmpty
-            ? 'SP-${allShops.first.id ?? 8421} (${allShops.first.name})'
+        : (mainShops.isNotEmpty
+            ? 'SP-${mainShops.first.id ?? 8421} (${mainShops.first.name})'
             : 'Register a Duka to begin');
 
     return Scaffold(
@@ -372,7 +375,7 @@ class _ShopLoginScreenState extends State<ShopLoginScreen> {
 
                   // 1. Shop Account / Branch
                   const Text(
-                    'SHOP ACCOUNT / BRANCH',
+                    'SHOP ACCOUNT',
                     style: TextStyle(
                       fontFamily: 'Inter',
                       fontSize: 11,

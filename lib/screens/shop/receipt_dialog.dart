@@ -286,6 +286,24 @@ class ReceiptDialog extends StatelessWidget {
                 ),
               ],
 
+              if (sale.paymentMethod == 'Credit') ...[
+                const SizedBox(height: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: AppColors.tagOrangeBg,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: const [
+                      Text('Tender Type:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.tagOrangeText)),
+                      Text('CREDIT (DEBT RECORDED)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppColors.tagOrangeText)),
+                    ],
+                  ),
+                ),
+              ],
+
               const SizedBox(height: 16),
               const Text(
                 'Thank you for your patronage!',

@@ -122,7 +122,7 @@ class _ShopShellState extends State<ShopShell> {
               _navItem(0, Icons.dashboard_outlined, Icons.dashboard_rounded, 'Overview'),
               _navItem(1, Icons.point_of_sale_outlined, Icons.point_of_sale_rounded, 'Cashier'),
               _navItem(2, Icons.inventory_2_outlined, Icons.inventory_2_rounded, 'Inventory', badge: _lowStockCount),
-              _navItem(3, Icons.receipt_long_outlined, Icons.receipt_long_rounded, 'Sales'),
+              _navItem(3, Icons.insights_outlined, Icons.insights_rounded, 'Analytics'),
             ],
           ),
         ),

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
-/// App color palette — strict role-based design system.
-/// Admin = Coral (#FF6B4A), Shop = Indigo (#4648D4)
+/// App color palette — StockPulse unified design system.
+/// Primary = Deep Emerald (#0F766E), Accent = Mint (#14B8A6)
 class AppColors {
   // ── StockPulse Design System (DESIGN.md) ──────────────────────────────────
   static const Color emeraldPrimary     = Color(0xFF0F766E); // Deep Emerald Primary
@@ -23,9 +23,9 @@ class AppColors {
   static const Color shopBg       = Color(0xFFF0FDFA);
   static const Color shopBgLight  = Color(0xFFE6FFFA);
 
-  // ── Semantic alias (defaults to admin, overridden per-role) ─────────────
-  static const Color primary           = adminPrimary;
-  static const Color primaryDark       = adminDark;
+  // ── Semantic alias (unified StockPulse Deep Emerald) ────────────────────
+  static const Color primary           = emeraldPrimary;
+  static const Color primaryDark       = emeraldDark;
   static const Color secondary         = shopPrimary;
   static const Color secondaryContainer = Color(0xFF6063EE);
 
@@ -57,6 +57,9 @@ class AppColors {
 
   static const Color tagAmberBg   = Color(0xFFFEF3C7);
   static const Color tagAmberText = Color(0xFFB45309);
+
+  static const Color tagOrangeBg  = Color(0xFFFFF7ED);
+  static const Color tagOrangeText= Color(0xFFC2410C);
 
   static const Color tagVioletBg  = Color(0xFFEEF2FF);
   static const Color tagVioletText= Color(0xFF4648D4);

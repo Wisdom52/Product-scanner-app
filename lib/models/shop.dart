@@ -1,4 +1,4 @@
-/// Shop model representing a merchant/retailer store account.
+/// Shop model representing a merchant/retailer store account or branch.
 class Shop {
   final int? id;
   final String name;
@@ -6,6 +6,7 @@ class Shop {
   final String phone;
   final String location;
   final String currency;
+  final int? parentId; // null = Main Shop, non-null = Branch belonging to a Main Shop
   final DateTime createdAt;
 
   Shop({
@@ -15,8 +16,15 @@ class Shop {
     this.phone = '',
     this.location = '',
     this.currency = 'KES',
+    this.parentId,
     DateTime? createdAt,
   }) : createdAt = createdAt ?? DateTime.now();
+
+  /// Whether this store is a branch of another main shop
+  bool get isBranch => parentId != null;
+
+  /// Whether this store is a primary/main shop account
+  bool get isMainShop => parentId == null;
 
   Map<String, dynamic> toMap() {
     return {
@@ -26,6 +34,7 @@ class Shop {
       'phone': phone.trim(),
       'location': location.trim(),
       'currency': currency.trim().toUpperCase(),
+      'parent_id': parentId,
       'created_at': createdAt.toIso8601String(),
     };
   }
@@ -38,6 +47,7 @@ class Shop {
       phone: map['phone'] as String? ?? '',
       location: map['location'] as String? ?? '',
       currency: map['currency'] as String? ?? 'KES',
+      parentId: map['parent_id'] as int?,
       createdAt: map['created_at'] != null
           ? DateTime.tryParse(map['created_at'] as String) ?? DateTime.now()
           : DateTime.now(),
@@ -51,6 +61,8 @@ class Shop {
     String? phone,
     String? location,
     String? currency,
+    int? parentId,
+    bool clearParentId = false,
     DateTime? createdAt,
   }) {
     return Shop(
@@ -60,8 +72,8 @@ class Shop {
       phone: phone ?? this.phone,
       location: location ?? this.location,
       currency: currency ?? this.currency,
+      parentId: clearParentId ? null : (parentId ?? this.parentId),
       createdAt: createdAt ?? this.createdAt,
     );
   }
 }
-

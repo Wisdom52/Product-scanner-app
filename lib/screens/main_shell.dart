@@ -52,9 +52,16 @@ class _MainShellState extends State<MainShell> {
 
   Widget _buildNavBar() {
     return Container(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: Colors.white,
-        border: Border(top: BorderSide(color: AppColors.borderDefault, width: 1)),
+        border: const Border(top: BorderSide(color: AppColors.borderDefault, width: 1)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.05),
+            blurRadius: 16,
+            offset: const Offset(0, -4),
+          ),
+        ],
       ),
       child: SafeArea(
         child: SizedBox(
@@ -86,7 +93,7 @@ class _MainShellState extends State<MainShell> {
             Icon(
               active ? activeIcon : icon,
               size: 22,
-              color: active ? AppColors.adminPrimary : AppColors.textMuted,
+              color: active ? AppColors.emeraldPrimary : AppColors.textMuted,
             ),
             const SizedBox(height: 3),
             Text(
@@ -94,7 +101,7 @@ class _MainShellState extends State<MainShell> {
               style: TextStyle(
                 fontSize: 10,
                 fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                color: active ? AppColors.adminPrimary : AppColors.textMuted,
+                color: active ? AppColors.emeraldPrimary : AppColors.textMuted,
               ),
             ),
           ],
@@ -119,7 +126,7 @@ class _MainShellState extends State<MainShell> {
               decoration: BoxDecoration(
                 gradient: active
                     ? const LinearGradient(
-                        colors: [AppColors.adminPrimary, Color(0xFFFF9A7A)],
+                        colors: [AppColors.emeraldPrimary, AppColors.mintAccent],
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                       )
@@ -129,7 +136,7 @@ class _MainShellState extends State<MainShell> {
                 boxShadow: active
                     ? [
                         BoxShadow(
-                          color: AppColors.adminPrimary.withValues(alpha: 0.4),
+                          color: AppColors.emeraldPrimary.withValues(alpha: 0.4),
                           blurRadius: 12,
                           offset: const Offset(0, 4),
                         ),
@@ -148,7 +155,7 @@ class _MainShellState extends State<MainShell> {
               style: TextStyle(
                 fontSize: 10,
                 fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                color: active ? AppColors.adminPrimary : AppColors.textMuted,
+                color: active ? AppColors.emeraldPrimary : AppColors.textMuted,
               ),
             ),
           ],

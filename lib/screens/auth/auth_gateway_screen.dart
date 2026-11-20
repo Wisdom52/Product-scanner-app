@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../services/app_mode_service.dart';
 import '../../theme/app_colors.dart';
 import '../shop/account/shop_dialogs.dart';
+import 'admin_login_screen.dart';
 import 'shop_login_screen.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -161,6 +162,30 @@ class AuthGatewayScreen extends StatelessWidget {
                               fontWeight: FontWeight.w800,
                               letterSpacing: 0.5,
                             ),
+                          ),
+                        ),
+                      ),
+
+                      const SizedBox(height: 20),
+
+                      // Dedicated Administrator Portal Entry
+                      TextButton.icon(
+                        onPressed: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const AdminLoginScreen(),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.shield_outlined, size: 16, color: Color(0xFFA3FAEF)),
+                        label: const Text(
+                          'Administrator Portal',
+                          style: TextStyle(
+                            fontFamily: 'Plus Jakarta Sans',
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFFA3FAEF),
+                            letterSpacing: 0.3,
                           ),
                         ),
                       ),

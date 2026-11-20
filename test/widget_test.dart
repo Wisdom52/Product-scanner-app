@@ -2,8 +2,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:product_scanner_app/models/cart_item.dart';
 import 'package:product_scanner_app/models/product.dart';
 import 'package:product_scanner_app/models/sale.dart';
+import 'package:product_scanner_app/models/customer_debt.dart';
 import 'package:product_scanner_app/models/shop.dart';
 import 'package:product_scanner_app/models/shop_item.dart';
+import 'package:product_scanner_app/models/shop_expense.dart';
 import 'package:product_scanner_app/services/database_helper.dart';
 import 'package:product_scanner_app/services/import_service.dart';
 
@@ -61,6 +63,38 @@ void main() {
       expect(updated.name, 'New Mart');
       expect(updated.ownerName, 'Jane Doe');
     });
+
+    test('Main Shop and Branch relationships test', () {
+      final mainShop = Shop(
+        id: 1,
+        name: 'Main Mart',
+        ownerName: 'Jane Doe',
+        location: 'CBD',
+      );
+
+      expect(mainShop.isMainShop, isTrue);
+      expect(mainShop.isBranch, isFalse);
+      expect(mainShop.parentId, isNull);
+
+      final branch = Shop(
+        id: 2,
+        name: 'Westlands Branch',
+        ownerName: 'Jane Doe',
+        location: 'Westlands',
+        parentId: 1,
+      );
+
+      expect(branch.isBranch, isTrue);
+      expect(branch.isMainShop, isFalse);
+      expect(branch.parentId, 1);
+
+      final map = branch.toMap();
+      expect(map['parent_id'], 1);
+
+      final reconstructed = Shop.fromMap(map);
+      expect(reconstructed.parentId, 1);
+      expect(reconstructed.isBranch, isTrue);
+    });
   });
 
   group('ShopItem Model Tests', () {
@@ -90,6 +124,54 @@ void main() {
       expect(map['selling_price'], 150.0);
       expect(map['stock_quantity'], 4);
     });
+
+    test('ShopItem offers and discounts test', () {
+      final item = ShopItem(
+        shopId: 1,
+        barcode: '6161100000001',
+        sellingPrice: 200.0,
+        costPrice: 150.0,
+        discountPrice: 170.0,
+        isOfferActive: true,
+        offerLabel: 'Flash Sale',
+        stockQuantity: 10,
+        lowStockThreshold: 5,
+        shelfLocation: 'A1',
+        productName: 'Cooking Oil',
+        brand: 'Golden Fry',
+        category: 'Pantry',
+        unitSize: '1L',
+      );
+
+      expect(item.hasActiveDiscount, isTrue);
+      expect(item.effectivePrice, 170.0);
+      expect(item.discountAmount, 30.0);
+      expect(item.discountPercent, 15.0);
+
+      final map = item.toMap();
+      expect(map['discount_price'], 170.0);
+      expect(map['is_offer_active'], 1);
+      expect(map['offer_label'], 'Flash Sale');
+
+      // Joined map deserialization
+      final joinedMap = {
+        ...map,
+        'name': 'Cooking Oil',
+        'brand': 'Golden Fry',
+        'category': 'Pantry',
+        'unit_size': '1L',
+      };
+      final fromJoined = ShopItem.fromJoinedMap(joinedMap);
+      expect(fromJoined.hasActiveDiscount, isTrue);
+      expect(fromJoined.effectivePrice, 170.0);
+      expect(fromJoined.offerLabel, 'Flash Sale');
+
+      // Inactive offer
+      final inactiveOffer = item.copyWith(isOfferActive: false);
+      expect(inactiveOffer.hasActiveDiscount, isFalse);
+      expect(inactiveOffer.effectivePrice, 200.0);
+      expect(inactiveOffer.discountAmount, 0.0);
+    });
   });
 
   group('POS Cart and Sale Model Tests', () {
@@ -109,6 +191,27 @@ void main() {
       final cartItem = CartItem(shopItem: shopItem, quantity: 3);
       expect(cartItem.subtotal, 240.0);
       expect(cartItem.totalCost, 180.0);
+    });
+
+    test('CartItem subtotal with active discount calculation', () {
+      final shopItem = ShopItem(
+        shopId: 1,
+        barcode: '222',
+        sellingPrice: 100.0,
+        costPrice: 70.0,
+        discountPrice: 80.0,
+        isOfferActive: true,
+        offerLabel: '20% OFF',
+        stockQuantity: 10,
+        productName: 'Juice',
+        brand: 'Del Monte',
+        category: 'Beverages',
+        unitSize: '1L',
+      );
+
+      final cartItem = CartItem(shopItem: shopItem, quantity: 2);
+      expect(cartItem.subtotal, 160.0); // 80 * 2
+      expect(cartItem.totalCost, 140.0); // 70 * 2
     });
 
     test('Sale profit and serialization test', () {
@@ -222,6 +325,122 @@ void main() {
         errorMessages: ['Corrupt file'],
       );
       expect(resFail.isSuccess, isFalse);
+    });
+  });
+
+  group('Customer Debt Model & Reconciliation Tests', () {
+    test('CustomerDebt serialization and calculation test', () {
+      final debt = CustomerDebt(
+        id: 1,
+        shopId: 10,
+        saleId: 5,
+        receiptNumber: 'RCP-12345',
+        customerName: 'John Kamau',
+        customerPhone: '0712345678',
+        totalAmount: 1500.0,
+        amountPaid: 500.0,
+        status: 'partially_paid',
+        dueDate: DateTime(2026, 12, 1),
+        notes: 'Pay at end of month',
+      );
+
+      expect(debt.remainingAmount, 1000.0);
+      expect(debt.isReconciled, isFalse);
+
+      final map = debt.toMap();
+      expect(map['customer_name'], 'John Kamau');
+      expect(map['total_amount'], 1500.0);
+      expect(map['amount_paid'], 500.0);
+
+      final reconstructed = CustomerDebt.fromMap(map);
+      expect(reconstructed.customerName, 'John Kamau');
+      expect(reconstructed.remainingAmount, 1000.0);
+      expect(reconstructed.isReconciled, isFalse);
+    });
+
+    test('CustomerDebt reconciliation status test', () {
+      final fullyPaid = CustomerDebt(
+        shopId: 10,
+        customerName: 'Jane Wambui',
+        totalAmount: 800.0,
+        amountPaid: 800.0,
+        status: 'reconciled',
+      );
+
+      expect(fullyPaid.remainingAmount, 0.0);
+      expect(fullyPaid.isReconciled, isTrue);
+
+      final updated = fullyPaid.copyWith(amountPaid: 600.0, status: 'partially_paid');
+      expect(updated.remainingAmount, 200.0);
+      expect(updated.isReconciled, isFalse);
+    });
+
+    test('DebtPayment serialization test', () {
+      final payment = DebtPayment(
+        id: 1,
+        debtId: 10,
+        amount: 500.0,
+        paymentMethod: 'M-Pesa',
+        notes: 'Ref: QWE123RTY',
+      );
+
+      final map = payment.toMap();
+      expect(map['amount'], 500.0);
+      expect(map['payment_method'], 'M-Pesa');
+
+      final reconstructed = DebtPayment.fromMap(map);
+      expect(reconstructed.debtId, 10);
+      expect(reconstructed.amount, 500.0);
+      expect(reconstructed.paymentMethod, 'M-Pesa');
+    });
+  });
+
+  group('Shop Expense Model Tests', () {
+    test('ShopExpense serialization and deserialization test', () {
+      final now = DateTime(2026, 11, 20, 10, 0);
+      final expense = ShopExpense(
+        id: 1,
+        shopId: 1,
+        title: 'Monthly Rent',
+        amount: 15000.0,
+        category: 'Rent',
+        paymentMethod: 'Bank Transfer',
+        expenseDate: now,
+        notes: 'November rent',
+        createdAt: now,
+      );
+
+      final map = expense.toMap();
+      expect(map['id'], 1);
+      expect(map['title'], 'Monthly Rent');
+      expect(map['amount'], 15000.0);
+      expect(map['category'], 'Rent');
+      expect(map['payment_method'], 'Bank Transfer');
+
+      final reconstructed = ShopExpense.fromMap(map);
+      expect(reconstructed.id, 1);
+      expect(reconstructed.title, 'Monthly Rent');
+      expect(reconstructed.amount, 15000.0);
+      expect(reconstructed.category, 'Rent');
+      expect(reconstructed.paymentMethod, 'Bank Transfer');
+      expect(reconstructed.notes, 'November rent');
+    });
+
+    test('ShopExpense copyWith test', () {
+      final now = DateTime.now();
+      final expense = ShopExpense(
+        shopId: 1,
+        title: 'Electricity Token',
+        amount: 2000.0,
+        category: 'Utilities (Water, Power)',
+        expenseDate: now,
+        createdAt: now,
+      );
+
+      final updated = expense.copyWith(amount: 2500.0, notes: 'Token #998877');
+      expect(updated.amount, 2500.0);
+      expect(updated.notes, 'Token #998877');
+      expect(updated.title, 'Electricity Token');
     });
   });
 }

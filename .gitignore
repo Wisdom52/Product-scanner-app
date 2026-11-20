@@ -86,3 +86,20 @@ Product-scanner-App-Design/
 # Agent local artifacts
 .gemini/
 
+# Windows
+Thumbs.db
+desktop.ini
+*.exe
+*.dll
+
+# Environment & secrets
+.env
+.env.*
+*.keystore
+*.jks
+key.properties
+
+# Crash logs
+crash_log_*.txt
+*.stackdump
+

@@ -3,7 +3,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import '../../../models/shop.dart';
 import '../../../services/database_helper.dart';
 import '../../../theme/app_colors.dart';
-import '../../scan/product_registration_sheet.dart';
+import '../../../widgets/barcode_not_found_dialog.dart';
 import '../inventory/shop_add_stock_sheet.dart';
 
 /// Camera barcode scanner for Shop Owners.
@@ -90,57 +90,22 @@ class _ShopBarcodeScannerModalState extends State<ShopBarcodeScannerModal>
           onInventoryChanged: widget.onInventoryChanged,
         );
       } else {
-        // Not in SQLite catalog -> Offer to register barcode to local SQLite database
+        // Not in catalog -> Open BarcodeNotFoundDialog
         Navigator.pop(context);
-        final register = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            title: const Row(
-              children: [
-                Icon(Icons.inventory_2_outlined, color: AppColors.emeraldPrimary),
-                SizedBox(width: 8),
-                Expanded(child: Text('Barcode Not in Database', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800))),
-              ],
-            ),
-            content: Text(
-              'Barcode "$barcode" is not yet registered in the SQLite database.\n\nWould you like to register this product now?',
-              style: const TextStyle(fontSize: 13),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('Cancel'),
-              ),
-              ElevatedButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.emeraldPrimary,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                ),
-                child: const Text('Register Product', style: TextStyle(fontWeight: FontWeight.w700)),
-              ),
-            ],
-          ),
+        final addedProduct = await BarcodeNotFoundDialog.show(
+          context,
+          barcode: barcode,
+          shop: widget.shop,
+          onProductAdded: (p) => widget.onInventoryChanged?.call(),
         );
 
-        if (register == true && mounted) {
-          await ProductRegistrationSheet.show(
+        if (addedProduct != null && mounted) {
+          widget.onInventoryChanged?.call();
+          await ShopAddStockSheet.show(
             context,
+            shop: widget.shop,
             barcode: barcode,
-            onProductSaved: () async {
-              widget.onInventoryChanged?.call();
-              // Once registered, open shop restock sheet for this new item
-              if (mounted) {
-                await ShopAddStockSheet.show(
-                  context,
-                  shop: widget.shop,
-                  barcode: barcode,
-                  onInventoryChanged: widget.onInventoryChanged,
-                );
-              }
-            },
+            onInventoryChanged: widget.onInventoryChanged,
           );
         }
       }
@@ -188,13 +153,9 @@ class _ShopBarcodeScannerModalState extends State<ShopBarcodeScannerModal>
 
             // ── Reticle & Laser ────────────────────────────────────────────
             Center(
-              child: Container(
+              child: SizedBox(
                 width: 260,
                 height: 140,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: AppColors.mintAccent.withValues(alpha: 0.7), width: 2),
-                ),
                 child: Stack(
                   children: [
                     // Corner accents
@@ -309,27 +270,39 @@ class _ShopBarcodeScannerModalState extends State<ShopBarcodeScannerModal>
   }
 
   Widget _corner(Alignment alignment) {
+    const double size = 20.0;
+    const double thickness = 3.5;
+    const Color color = AppColors.mintAccent;
+
+    Border border;
+    if (alignment == Alignment.topLeft) {
+      border = const Border(
+        top: BorderSide(color: color, width: thickness),
+        left: BorderSide(color: color, width: thickness),
+      );
+    } else if (alignment == Alignment.topRight) {
+      border = const Border(
+        top: BorderSide(color: color, width: thickness),
+        right: BorderSide(color: color, width: thickness),
+      );
+    } else if (alignment == Alignment.bottomLeft) {
+      border = const Border(
+        bottom: BorderSide(color: color, width: thickness),
+        left: BorderSide(color: color, width: thickness),
+      );
+    } else {
+      border = const Border(
+        bottom: BorderSide(color: color, width: thickness),
+        right: BorderSide(color: color, width: thickness),
+      );
+    }
+
     return Align(
       alignment: alignment,
       child: Container(
-        width: 18,
-        height: 18,
-        decoration: BoxDecoration(
-          border: Border(
-            top: alignment == Alignment.topLeft || alignment == Alignment.topRight
-                ? const BorderSide(color: AppColors.mintAccent, width: 4)
-                : BorderSide.none,
-            bottom: alignment == Alignment.bottomLeft || alignment == Alignment.bottomRight
-                ? const BorderSide(color: AppColors.mintAccent, width: 4)
-                : BorderSide.none,
-            left: alignment == Alignment.topLeft || alignment == Alignment.bottomLeft
-                ? const BorderSide(color: AppColors.mintAccent, width: 4)
-                : BorderSide.none,
-            right: alignment == Alignment.topRight || alignment == Alignment.bottomRight
-                ? const BorderSide(color: AppColors.mintAccent, width: 4)
-                : BorderSide.none,
-          ),
-        ),
+        width: size,
+        height: size,
+        decoration: BoxDecoration(border: border),
       ),
     );
   }
