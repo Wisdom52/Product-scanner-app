@@ -103,3 +103,17 @@ key.properties
 crash_log_*.txt
 *.stackdump
 
+
+# Supabase credentials (see supabase.json.example)
+supabase.json
+
+# Local environment / secrets
+.env
+.env.*
+*.keystore
+*.jks
+key.properties
+
+# Supabase CLI local state
+supabase/.temp/
+supabase/.branches/

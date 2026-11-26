@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import '../../models/product.dart';
-import '../../services/database_helper.dart';
-import '../../theme/app_colors.dart';
-import '../../widgets/barcode_strip.dart';
+import '../../../models/product.dart';
+import '../../services/catalog_service.dart';
+import '../../../theme/app_colors.dart';
+import '../../../widgets/barcode_strip.dart';
 
 /// Modal sheet displaying existing product details when a scanned barcode matches SQLite database.
 class ProductDetailSheet extends StatelessWidget {
@@ -74,7 +74,7 @@ class ProductDetailSheet extends StatelessWidget {
 
     if (confirmed == true && context.mounted) {
       if (product.id != null) {
-        await DatabaseHelper.instance.deleteProduct(product.id!);
+        await CatalogService.instance.deleteProduct(product.id!);
         onDeleted?.call();
         if (context.mounted) {
           Navigator.of(context).pop();

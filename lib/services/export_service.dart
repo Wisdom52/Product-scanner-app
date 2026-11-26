@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:csv/csv.dart';
+import 'package:flutter/foundation.dart' show kIsWeb, Uint8List;
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../models/product.dart';
 import 'database_helper.dart';
 
 /// Service for exporting and backing up the locally stored product database and shop records.
@@ -11,9 +13,10 @@ class ExportService {
   static final ExportService instance = ExportService._();
   ExportService._();
 
-  /// Generate a CSV file from all master products in the database
-  Future<File> exportToCsv() async {
-    final products = await DatabaseHelper.instance.getProducts();
+  /// Generate a CSV file of master products. Pass [products] to export a
+  /// specific list (e.g. the online catalog); defaults to the local database.
+  Future<XFile> exportToCsv({List<Product>? products}) async {
+    products ??= await DatabaseHelper.instance.getProducts();
 
     final List<List<dynamic>> rows = [];
 
@@ -42,17 +45,14 @@ class ExportService {
 
     final csvContent = const ListToCsvConverter().convert(rows);
 
-    final directory = await getApplicationDocumentsDirectory();
     final timestamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
-    final file = File('${directory.path}/Product_Database_$timestamp.csv');
-
-    await file.writeAsString(csvContent);
-    return file;
+    return _saveText('Product_Database_$timestamp.csv', csvContent, mimeType: 'text/csv');
   }
 
-  /// Generate a JSON backup file of all products
-  Future<File> exportToJson() async {
-    final products = await DatabaseHelper.instance.getProducts();
+  /// Generate a JSON backup file of products. Pass [products] to export a
+  /// specific list (e.g. the online catalog); defaults to the local database.
+  Future<XFile> exportToJson({List<Product>? products}) async {
+    products ??= await DatabaseHelper.instance.getProducts();
     final dataList = products.map((p) => p.toMap()).toList();
 
     final jsonContent = const JsonEncoder.withIndent('  ').convert({
@@ -62,16 +62,12 @@ class ExportService {
       'products': dataList,
     });
 
-    final directory = await getApplicationDocumentsDirectory();
     final timestamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
-    final file = File('${directory.path}/Product_Database_Backup_$timestamp.json');
-
-    await file.writeAsString(jsonContent);
-    return file;
+    return _saveText('Product_Database_Backup_$timestamp.json', jsonContent, mimeType: 'application/json');
   }
 
   /// Export a Shop's inventory report to CSV
-  Future<File> exportShopInventoryToCsv(int shopId, String shopName) async {
+  Future<XFile> exportShopInventoryToCsv(int shopId, String shopName) async {
     final inventory = await DatabaseHelper.instance.getShopInventory(shopId);
 
     final List<List<dynamic>> rows = [];
@@ -115,17 +111,13 @@ class ExportService {
     }
 
     final csvContent = const ListToCsvConverter().convert(rows);
-    final directory = await getApplicationDocumentsDirectory();
     final safeShopName = shopName.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_');
     final timestamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
-    final file = File('${directory.path}/Inventory_${safeShopName}_$timestamp.csv');
-
-    await file.writeAsString(csvContent);
-    return file;
+    return _saveText('Inventory_${safeShopName}_$timestamp.csv', csvContent, mimeType: 'text/csv');
   }
 
   /// Export a Shop's sales transaction log to CSV
-  Future<File> exportShopSalesToCsv(int shopId, String shopName) async {
+  Future<XFile> exportShopSalesToCsv(int shopId, String shopName) async {
     final sales = await DatabaseHelper.instance.getShopSales(shopId, limit: 200);
 
     final List<List<dynamic>> rows = [];
@@ -154,65 +146,81 @@ class ExportService {
     }
 
     final csvContent = const ListToCsvConverter().convert(rows);
-    final directory = await getApplicationDocumentsDirectory();
     final safeShopName = shopName.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_');
     final timestamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
-    final file = File('${directory.path}/Sales_${safeShopName}_$timestamp.csv');
-
-    await file.writeAsString(csvContent);
-    return file;
+    return _saveText('Sales_${safeShopName}_$timestamp.csv', csvContent, mimeType: 'text/csv');
   }
 
-  /// Export a directory summary of all registered shops to CSV
-  Future<File> exportAllShopsOverviewToCsv() async {
-    final shops = await DatabaseHelper.instance.getShops();
-
-    final List<List<dynamic>> rows = [];
-    rows.add([
-      'Shop ID',
-      'Shop Name',
-      'Owner / Manager',
-      'Phone Number',
-      'Location',
-      'Currency',
-      'Total Items Stocked',
-      'Total Units',
-      'Inventory Value',
-      'Registration Date',
-    ]);
+  /// Export the admin's shops directory (administrative details only —
+  /// no stock, sales or financial data) to CSV.
+  Future<XFile> exportShopsDirectoryToCsv(
+    List<Map<String, dynamic>> shops, {
+    Map<String, int> requestCounts = const {},
+  }) async {
+    final rows = <List<dynamic>>[
+      [
+        'Shop Name',
+        'Owner / Manager',
+        'Phone Number',
+        'Location',
+        'Currency',
+        'Branches',
+        'Product Requests Sent',
+        'Registration Date',
+        'Last Active',
+      ],
+    ];
 
     final dateFormatter = DateFormat('yyyy-MM-dd HH:mm');
+    String fmt(dynamic iso) {
+      final d = DateTime.tryParse(iso as String? ?? '')?.toLocal();
+      return d == null ? '' : dateFormatter.format(d);
+    }
 
     for (final s in shops) {
-      final metrics = await DatabaseHelper.instance.getShopMetrics(s.id!);
       rows.add([
-        s.id,
-        s.name,
-        s.ownerName,
-        s.phone,
-        s.location,
-        s.currency,
-        metrics['total_products'] ?? 0,
-        metrics['total_units'] ?? 0,
-        metrics['inventory_value'] ?? 0.0,
-        dateFormatter.format(s.createdAt),
+        s['name'] ?? '',
+        s['owner_name'] ?? '',
+        s['phone'] ?? '',
+        s['location'] ?? '',
+        s['currency'] ?? '',
+        s['branch_count'] ?? 0,
+        requestCounts[s['id']] ?? 0,
+        fmt(s['registered_at']),
+        fmt(s['last_seen_at']),
       ]);
     }
 
     final csvContent = const ListToCsvConverter().convert(rows);
-    final directory = await getApplicationDocumentsDirectory();
     final timestamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
-    final file = File('${directory.path}/Shops_Directory_$timestamp.csv');
-
-    await file.writeAsString(csvContent);
-    return file;
+    return _saveText('Shops_Directory_$timestamp.csv', csvContent, mimeType: 'text/csv');
   }
 
-  /// Share the exported file via native Android sharing sheet
-  Future<void> shareFile(File file, {String? subject}) async {
-    final xFile = XFile(file.path);
+  /// Persist [content] as a file. On mobile it is written to the app
+  /// documents directory; on web it is kept in memory until downloaded.
+  Future<XFile> _saveText(String fileName, String content, {required String mimeType}) async {
+    if (kIsWeb) {
+      return XFile.fromData(
+        Uint8List.fromList(utf8.encode(content)),
+        name: fileName,
+        mimeType: mimeType,
+      );
+    }
+    final directory = await getApplicationDocumentsDirectory();
+    final file = File('${directory.path}/$fileName');
+    await file.writeAsString(content);
+    return XFile(file.path, name: fileName, mimeType: mimeType);
+  }
+
+  /// Share the exported file via the native sharing sheet (mobile),
+  /// or download it through the browser (web).
+  Future<void> shareFile(XFile file, {String? subject}) async {
+    if (kIsWeb) {
+      await file.saveTo(file.name);
+      return;
+    }
     await Share.shareXFiles(
-      [xFile],
+      [file],
       subject: subject ?? 'StockPulse Database Export',
     );
   }

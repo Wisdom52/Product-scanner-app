@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import '../../services/app_mode_service.dart';
-import '../../theme/app_colors.dart';
+import '../../services/admin_auth_service.dart';
+import '../../../theme/app_colors.dart';
 
 /// Segregated Administrator Login Screen
 /// Provides a dedicated authentication entrance for the Central Database & Master Catalog.
@@ -12,6 +12,7 @@ class AdminLoginScreen extends StatefulWidget {
 }
 
 class _AdminLoginScreenState extends State<AdminLoginScreen> {
+  final _emailController = TextEditingController();
   final _pinController = TextEditingController();
   bool _obscurePin = true;
   String? _errorMessage;
@@ -19,14 +20,16 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
 
   @override
   void dispose() {
+    _emailController.dispose();
     _pinController.dispose();
     super.dispose();
   }
 
   void _authenticate() async {
-    final pin = _pinController.text.trim();
-    if (pin.isEmpty) {
-      setState(() => _errorMessage = 'Please enter your administrator PIN');
+    final email = _emailController.text.trim();
+    final pin = _pinController.text;
+    if (email.isEmpty || pin.isEmpty) {
+      setState(() => _errorMessage = 'Please enter your administrator email and password');
       return;
     }
 
@@ -35,18 +38,17 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
       _errorMessage = null;
     });
 
-    await Future.delayed(const Duration(milliseconds: 300)); // Tactile feedback
-
-    final success = AppModeService.instance.loginAsAdmin(pin: pin);
+    final error = await AdminAuthService.instance.login(email: email, password: pin);
 
     if (!mounted) return;
 
-    if (success) {
-      Navigator.of(context).pop(); // Return to root router which renders MainShell
+    if (error == null) {
+      // AdminRoot listens to AdminAuthService and swaps in MainShell.
+      if (Navigator.of(context).canPop()) Navigator.of(context).pop();
     } else {
       setState(() {
         _isLoading = false;
-        _errorMessage = 'Invalid PIN. (Default: 1234 or admin)';
+        _errorMessage = error;
       });
     }
   }
@@ -58,11 +60,7 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20, color: AppColors.slateCharcoal),
-          onPressed: () => Navigator.of(context).pop(),
-          tooltip: 'Back',
-        ),
+        automaticallyImplyLeading: false,
       ),
       body: SafeArea(
         child: Center(
@@ -117,7 +115,7 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
                   ),
                   const SizedBox(height: 8),
                   const Text(
-                    'Enter your administrator PIN or master credentials to manage the central FMCG catalog.',
+                    'Sign in with your administrator account to manage the central FMCG catalog.',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontFamily: 'Plus Jakarta Sans',
@@ -149,7 +147,60 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text(
-                          'SECURITY PIN / PASSWORD',
+                          'ADMIN EMAIL',
+                          style: TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.emeraldPrimary,
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _emailController,
+                          autofocus: true,
+                          keyboardType: TextInputType.emailAddress,
+                          autofillHints: const [AutofillHints.email],
+                          textInputAction: TextInputAction.next,
+                          style: const TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 18,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 0,
+                            color: AppColors.slateCharcoal,
+                          ),
+                          decoration: InputDecoration(
+                            hintText: 'admin@example.com',
+                            hintStyle: const TextStyle(
+                              letterSpacing: 0,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w400,
+                              color: Color(0xFF94A3B8),
+                            ),
+                            filled: true,
+                            fillColor: const Color(0xFFF8FAFC),
+                            prefixIcon: const Icon(Icons.alternate_email_rounded, size: 20, color: Color(0xFF64748B)),
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: const BorderSide(color: AppColors.emeraldPrimary, width: 2),
+                            ),
+                          ),
+                        ),
+
+                        const SizedBox(height: 16),
+
+                        const Text(
+                          'PASSWORD',
                           style: TextStyle(
                             fontFamily: 'Inter',
                             fontSize: 11,
@@ -162,8 +213,8 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
                         TextField(
                           controller: _pinController,
                           obscureText: _obscurePin,
-                          autofocus: true,
-                          keyboardType: TextInputType.text,
+                          keyboardType: TextInputType.visiblePassword,
+                          autofillHints: const [AutofillHints.password],
                           onSubmitted: (_) => _authenticate(),
                           style: const TextStyle(
                             fontFamily: 'Inter',
@@ -173,7 +224,7 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
                             color: AppColors.slateCharcoal,
                           ),
                           decoration: InputDecoration(
-                            hintText: 'Enter PIN (e.g. 1234)',
+                            hintText: 'Enter your password',
                             hintStyle: const TextStyle(
                               letterSpacing: 0,
                               fontSize: 14,
@@ -252,7 +303,7 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
                               SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  'Default PIN: 1234 or admin',
+                                  'Administrator accounts are managed in Supabase.',
                                   style: TextStyle(
                                     fontFamily: 'Plus Jakarta Sans',
                                     fontSize: 12,
@@ -312,7 +363,7 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
                         Icon(Icons.lock_rounded, size: 13, color: Color(0xFF94A3B8)),
                         SizedBox(width: 5),
                         Text(
-                          '100% Offline SQLite · Role Segregated',
+                          'Supabase Cloud Catalog · Role Segregated',
                           style: TextStyle(
                             fontFamily: 'Plus Jakarta Sans',
                             fontSize: 11,

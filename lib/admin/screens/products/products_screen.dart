@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
-import '../../models/product.dart';
-import '../../services/database_helper.dart';
-import '../../theme/app_colors.dart';
-import '../../widgets/barcode_strip.dart';
-import '../../widgets/category_pill.dart';
-import '../../widgets/empty_state.dart';
+import '../../../models/product.dart';
+import '../../services/catalog_service.dart';
+import '../../../theme/app_colors.dart';
+import '../../../widgets/barcode_strip.dart';
+import '../../../widgets/category_pill.dart';
+import '../../../widgets/empty_state.dart';
 import '../scan/product_detail_sheet.dart';
+import '../scan/scan_screen.dart';
 import 'product_form_dialog.dart';
 import 'product_import_dialog.dart';
 
@@ -43,8 +44,8 @@ class ProductsScreenState extends State<ProductsScreen> {
     setState(() => _isLoading = true);
 
     try {
-      final fetchedCategories = await DatabaseHelper.instance.getCategories();
-      final fetchedProducts = await DatabaseHelper.instance.getProducts(
+      final fetchedCategories = await CatalogService.instance.getCategories();
+      final fetchedProducts = await CatalogService.instance.getProducts(
         searchQuery: _searchController.text,
         category: _selectedCategory,
         sortBy: _sortBy,
@@ -155,6 +156,19 @@ class ProductsScreenState extends State<ProductsScreen> {
     }
   }
 
+  /// Scan a barcode: opens the product if it's in the catalog, otherwise the
+  /// registration form with the barcode already filled in.
+  Future<void> _openScanner() async {
+    await ScanScreen.open(
+      context,
+      onDatabaseChanged: () {
+        refreshProducts();
+        widget.onDatabaseChanged?.call();
+      },
+    );
+    refreshProducts();
+  }
+
   Future<void> _confirmDelete(Product product) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -194,7 +208,7 @@ class ProductsScreenState extends State<ProductsScreen> {
 
     if (confirmed == true && mounted) {
       if (product.id != null) {
-        await DatabaseHelper.instance.deleteProduct(product.id!);
+        await CatalogService.instance.deleteProduct(product.id!);
         refreshProducts();
         widget.onDatabaseChanged?.call();
         if (mounted) {
@@ -238,13 +252,29 @@ class ProductsScreenState extends State<ProductsScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: AppColors.primary,
-        foregroundColor: Colors.white,
-        elevation: 3,
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('Add Product', style: TextStyle(fontWeight: FontWeight.w700)),
-        onPressed: _openAddProduct,
+      floatingActionButton: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          FloatingActionButton.extended(
+            heroTag: 'catalog_scan',
+            backgroundColor: Colors.white,
+            foregroundColor: AppColors.primary,
+            elevation: 3,
+            icon: const Icon(Icons.qr_code_scanner_rounded),
+            label: const Text('Scan', style: TextStyle(fontWeight: FontWeight.w700)),
+            onPressed: _openScanner,
+          ),
+          const SizedBox(width: 10),
+          FloatingActionButton.extended(
+            heroTag: 'catalog_add',
+            backgroundColor: AppColors.primary,
+            foregroundColor: Colors.white,
+            elevation: 3,
+            icon: const Icon(Icons.add_rounded),
+            label: const Text('Add Product', style: TextStyle(fontWeight: FontWeight.w700)),
+            onPressed: _openAddProduct,
+          ),
+        ],
       ),
       body: Column(
         children: [

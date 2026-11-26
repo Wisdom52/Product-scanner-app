@@ -10,12 +10,18 @@ Styled with the **StockPulse Design System** (Deep Emerald `#0F766E`, Mint Accen
 
 | Role | Access | Key Capability |
 |---|---|---|
-| **Administrator** | Master Catalog + All Shops | Scan & register new barcodes; manage FMCG catalog; oversee registered shops; CSV/JSON bulk import; data backup & export |
-| **Shop Owner / Merchant** | Their Shop Workspace | Scanner references SQLite catalog only; set custom shop prices, offers & discounts; run POS cashier; manage expenses & customer debts; inspect profit analytics |
+| **Administrator** (web app) | Master Catalog + All Shops | Scan & register new barcodes; manage FMCG catalog; oversee registered shops; CSV/JSON bulk import; data backup & export |
+| **Shop Owner / Merchant** (mobile app) | Their Shop Workspace | Scanner references SQLite catalog only; set custom shop prices, offers & discounts; run POS cashier; manage expenses & customer debts; inspect profit analytics |
 
-Each role has its **own segregated authentication**:
-- **Administrator** — PIN-based login via the dedicated Admin Login Screen.
-- **Shop Owner** — Shop account selection and PIN/email login via the Shop Portal.
+The two roles ship as **separate apps** built from the same codebase:
+- **Administrator** — a **web app** (`lib/main_admin.dart`, code under `lib/admin/`) with Supabase email/password login. It is not reachable from the mobile app.
+- **Shop Owner** — the **mobile app** (`lib/main.dart`) with shop account selection and PIN/email login via the Shop Portal. It contains no admin screens or admin login.
+
+> 🌐 **Online + offline, connected through Supabase.**
+> - Each shop keeps the products it uses in **SQLite on the phone**, so daily scanning works with no internet.
+> - When a scanned barcode isn't in the shop's SQLite, the shop taps **Check Online Database**. The app pulls the product from the admin's **master catalog in Supabase** and saves it to SQLite for future offline scans.
+> - If the product isn't online either, the shop fills in the form and **sends it to the admin**. With no connection, the request is saved on the phone and sent automatically when the shop is back online.
+> - The admin sees new requests **in real time** in the web portal (inbox button on the dashboard), corrects the details if needed, and **approves** them into the master catalog or **rejects** them.
 
 > **Core Shop Rule**: Shop owners never need to type in master product details (name, brand, category, unit size). Their barcode scanner automatically references the central SQLite master catalog. If a barcode is unlisted, they are guided to request catalog registration from the Administrator.
 
@@ -107,30 +113,30 @@ The Shop Owner interface is structured around 4 dedicated operational tabs:
 
 ## 🔴 Administrator Workspace
 
-Accessed via the dedicated **Administrator Portal** with PIN authentication (segregated from shop login).
+A standalone **web app** (`lib/main_admin.dart`), fully separated from the shop mobile app. Administrators sign in with a **Supabase Auth** email and password. Only accounts listed in the `admins` table can enter. The master catalog is read from and written to Supabase.
+
+Four tabs: **Home · Catalog · Shops · Backup**.
 
 ### 1. Master Dashboard (`DashboardScreen`)
-- Live SQLite metrics for registered products, categories, and scan events.
-- Recently added products carousel and recent scan match audit.
+- Live catalog metrics (products, categories) and recent scan activity.
+- Recently added products and recent scan match audit.
+- **Product Requests** inbox button with a live badge of pending shop requests.
 - Quick action grid: Scan, Catalog, Shops, Backup.
-- Deep Emerald welcome banner with catalog summary.
 
-### 2. Master Barcode Scanner (`ScanScreen`)
-- Fullscreen camera viewfinder with laser targeting animation, flashlight toggle, and camera flip.
-- Existing barcode: opens `ProductDetailSheet` with full master details.
-- New barcode: opens 5-field `ProductRegistrationSheet` (Barcode, Name, Brand, Category, Unit Size).
-- Manual keyboard entry for damaged barcodes.
-
-### 3. Central Catalog (`ProductsScreen`)
-- Complete CRUD operations for all 5-field master FMCG products.
+### 2. Central Catalog with built-in Scanner (`ProductsScreen` + `ScanScreen`)
+- Complete CRUD operations for all 5-field master FMCG products, stored in Supabase.
 - Instant search, category filter pills, and sorting sheet.
+- **Scan** button: opens the camera. A barcode already in the catalog opens its details; a new barcode opens the 5-field registration form with the barcode filled in.
+- **Add Product** form: tap the scanner icon in the barcode field to fill it with the camera instead of typing. Duplicate barcodes are flagged immediately.
+- Manual barcode entry for damaged labels.
 
-### 4. Merchant Shops (`AdminShopsScreen`)
-- Register new merchant shop accounts (name, owner, phone, location, currency).
-- Support for **Main Shop** and **Branch** shop types.
-- View all registered shops with real-time stocked item counts.
-- One-click **"Open Shop"** to switch into any merchant's workspace.
-- Delete shop accounts with cascading cleanup of shop inventory and sales history.
+### 3. Product Requests (`ProductRequestsScreen`)
+- Products shops couldn't find, arriving in real time.
+- Correct details, then **approve** (adds to the master catalog) or **reject**.
+
+### 4. Merchant Shops Directory (`AdminShopsScreen`) — read-only
+- Lists shops that have signed in to the mobile app: name, owner, phone, location, currency, branch count, registration date, last active, and number of product requests sent.
+- **Privacy:** the admin cannot open a shop's workspace. Shops' sales, stock, prices, customers, debts and expenses never leave their phones and are not visible to the admin.
 
 ### 5. Data Sync, Export & Batch Import (`ExportScreen` & `ProductImportDialog`)
 - **Bulk Product Import**: Ingest external product catalogs from device storage (`.csv`, `.json`, `.txt`) or clipboard.
@@ -138,6 +144,7 @@ Accessed via the dedicated **Administrator Portal** with PIN authentication (seg
 - **Conflict Resolution**: Choose between safe skipping of duplicates or in-place detail updates.
 - **Sample Template Generators**: Built-in 1-tap sample CSV and JSON generators for testing.
 - **Catalog Exports**: CSV and JSON exports of the master product catalog.
+- **Shops Directory Export**: CSV of the directory details above (no shop sales or stock data).
 
 ---
 
@@ -172,7 +179,24 @@ The application follows the **StockPulse Design System**, specified in [`Scanner
 
 ```
 lib/
-├── main.dart                                 # App entry + AppModeService init
+├── main.dart                                 # Shop mobile app entry (no admin code)
+├── main_admin.dart                           # Administrator web app entry
+├── admin/                                    # ── Administrator web app only ──
+│   ├── admin_root.dart                       # Admin router: Login → MainShell
+│   ├── services/
+│   │   ├── admin_auth_service.dart           # Admin login (Supabase Auth + admins table)
+│   │   ├── catalog_service.dart              # Master catalog & product requests in Supabase
+│   │   └── import_service.dart               # External file ingestion (CSV/JSON)
+│   └── screens/
+│       ├── auth/admin_login_screen.dart      # Administrator email / password login
+│       ├── main_shell.dart                   # Admin bottom nav (Home, Catalog, Shops, Backup)
+│       ├── dashboard/dashboard_screen.dart   # Admin dashboard & KPI feed
+│       ├── scan/                             # Scanner page (opened from Catalog) & product sheets
+│       ├── products/                         # Master product management & import dialog
+│       ├── requests/product_requests_screen.dart # Live shop requests: approve / reject
+│       ├── shops/admin_shops_screen.dart     # Read-only shops directory (privacy-safe)
+│       └── export/export_screen.dart         # Catalog export & backup (downloads in browser)
+├── config/supabase_config.dart               # Supabase URL / key (from --dart-define)
 ├── models/
 │   ├── product.dart                          # 5-field FMCG master product
 │   ├── scan_record.dart                      # Admin scan history record
@@ -185,21 +209,15 @@ lib/
 ├── services/
 │   ├── database_helper.dart                  # SQLite — CRUD, batch import, POS, analytics, debts, expenses
 │   ├── export_service.dart                   # CSV / JSON export for master catalog & shop data
-│   ├── import_service.dart                   # External file ingestion (CSV/JSON)
-│   ├── app_mode_service.dart                 # Role manager (Admin ↔ Shop Owner)
+│   ├── app_mode_service.dart                 # Shop owner session & branch switching
+│   ├── remote_catalog_service.dart           # Shop ↔ Supabase: catalog pull, requests, offline queue
+│   ├── shop_directory_service.dart           # Shares a shop's directory details (only) with the admin
 │   └── online_lookup_service.dart            # Optional barcode lookup service
 ├── screens/
 │   ├── auth/
-│   │   ├── auth_gateway_screen.dart          # Role selection & login entry
-│   │   ├── admin_login_screen.dart           # Administrator PIN authentication
+│   │   ├── auth_gateway_screen.dart          # Shop landing & login entry
 │   │   └── shop_login_screen.dart            # Merchant PIN / email authentication
-│   ├── root_navigation.dart                  # Role router: Admin → MainShell, Shop → ShopShell
-│   ├── main_shell.dart                       # Admin bottom nav (5 tabs)
-│   ├── dashboard/dashboard_screen.dart       # Admin dashboard & KPI feed
-│   ├── scan/                                 # Admin barcode scanner & registration sheets
-│   ├── products/                             # Admin master product management & import dialog
-│   ├── admin/admin_shops_screen.dart         # Admin: merchant account registry
-│   ├── export/export_screen.dart             # Admin catalog export & backup
+│   ├── root_navigation.dart                  # Shop router: Gateway → ShopShell
 │   └── shop/
 │       ├── shop_shell.dart                   # Shop bottom nav (4 tabs)
 │       ├── account/shop_dialogs.dart         # Create/Edit Shop & profile switcher
@@ -222,6 +240,24 @@ lib/
 
 ---
 
+## ☁️ Supabase Setup
+
+1. Create a project at [supabase.com](https://supabase.com) (or self-host with Docker).
+2. Open **SQL Editor**, paste the contents of [`supabase/schema.sql`](supabase/schema.sql), and run it. It creates the `products`, `product_requests` and `admins` tables, the security rules (Row Level Security), and the approve function.
+3. Create your admin login: **Authentication → Users → Add user** (email + password). Then in the SQL Editor run:
+   ```sql
+   insert into public.admins (user_id)
+   select id from auth.users where email = 'you@example.com';
+   ```
+4. Copy `supabase.json.example` to `supabase.json` and fill in your values from **Project Settings → API**: the Project URL, and the **publishable** key (or legacy **anon** key). `supabase.json` is git-ignored. Never use the secret / service_role key in the apps.
+5. Pass the file to every `flutter run` / `flutter build` with `--dart-define-from-file=supabase.json`.
+
+Without `supabase.json`, the shop app still works fully offline. Only "Check Online Database" and sending requests are unavailable; requests are queued until the app is built with Supabase settings.
+
+> **Free tier note:** free Supabase projects pause after about a week without activity. Resume the project from the dashboard, or use a paid plan for production.
+
+---
+
 ## 🛠️ Build & Run
 
 ### Prerequisites
@@ -239,26 +275,47 @@ flutter analyze --no-fatal-infos
 # Run unit & widget tests
 flutter test
 
-# Run app on connected device
-flutter run
+# Run the shop app on a connected device
+flutter run --dart-define-from-file=supabase.json
 
-# Build release APK
-flutter build apk --release
+# Build the shop release APK
+flutter build apk --release --dart-define-from-file=supabase.json
 ```
 
 APK output: `build/app/outputs/flutter-apk/app-release.apk`
+
+### Administrator web app
+
+```bash
+# Run the admin portal in Chrome
+flutter run -d chrome -t lib/main_admin.dart --dart-define-from-file=supabase.json
+
+# Build the admin portal for hosting
+flutter build web -t lib/main_admin.dart --dart-define-from-file=supabase.json
+```
+
+Web output: `build/web/` — deploy to any static host (Firebase Hosting, Netlify, Nginx…). The camera scanner needs HTTPS (or `localhost`).
+
+`web/sqlite3.wasm` and `web/sqflite_sw.js` provide SQLite in the browser. If they go missing, regenerate them with `dart run sqflite_common_ffi_web:setup`.
 
 ---
 
 ## 📜 Changelog
 
-### Latest (Nov 2026)
+### Latest (Nov 2026) — Admin web portal & Supabase
+- **Separate apps:** the shop mobile app no longer contains any admin screens or the "Administrator Portal" button. Admin is now a **Flutter web app** (`lib/main_admin.dart`).
+- **Supabase backend:** the master catalog lives in Supabase. Shops keep scanning offline from SQLite; unknown barcodes are pulled from the online catalog and cached locally.
+- **Product requests:** products missing online are sent to the admin (queued offline and sent automatically when back online). The admin reviews them live and approves or rejects.
+- **Admin login** with Supabase Auth (email + password, `admins` table) replaces the hard-coded PIN.
+- **Shop privacy:** the admin can no longer open a shop's workspace. The Shops tab is a read-only directory of administrative details; sales, stock and finances stay on the shop's phone.
+- **Scanner merged into Catalog:** the Scan tab is gone. The Catalog has a Scan button, and the Add Product form can fill the barcode by scanning.
+- Exports download in the browser; SQLite runs in the browser via `sqflite_common_ffi_web`.
+
+### Earlier (Nov 2026)
 - **Unified StockPulse Design System** across both Admin and Shop portals — Deep Emerald (`#0F766E`) replaces all legacy coral/orange admin colors.
-- **Administrator Portal** with dedicated PIN-based login (segregated from shop auth).
 - **Offers & Discounts** on shop inventory — set discount prices, toggle offers active/inactive with custom labels; reflected in POS checkout.
 - **Shop Expenses Manager** — record, categorize, and track operating expenses (Rent, Utilities, Wages, Transport, etc.).
 - **Customer Debts & Credit System** — sell on credit, track outstanding debts, record partial/full payments, reconciliation status.
 - **Branch Shop Support** — register shops as Main or Branch with parent-child relationships.
 - **Frosted shadow dock** on bottom navigation matching the StockPulse design spec.
-- Removed legacy web admin server in favor of native in-app admin access.
 - 20/20 unit & widget tests passing; 0 analysis errors/warnings.

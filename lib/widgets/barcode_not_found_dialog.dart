@@ -3,6 +3,7 @@ import '../models/product.dart';
 import '../models/shop.dart';
 import '../services/database_helper.dart';
 import '../services/online_lookup_service.dart';
+import '../services/remote_catalog_service.dart';
 import '../theme/app_colors.dart';
 
 enum _DialogState {
@@ -88,7 +89,8 @@ class _BarcodeNotFoundDialogState extends State<BarcodeNotFoundDialog> {
     setState(() => _state = _DialogState.checkingOnline);
 
     try {
-      final product = await OnlineLookupService.instance.lookupBarcode(widget.barcode);
+      // Pull from the admin's main online catalog (Supabase).
+      final product = await RemoteCatalogService.instance.lookupBarcode(widget.barcode);
 
       if (!mounted) return;
 
@@ -98,14 +100,43 @@ class _BarcodeNotFoundDialogState extends State<BarcodeNotFoundDialog> {
           _state = _DialogState.foundOnline;
         });
       } else {
+        await _prefillFormFromPublicDatabase();
+        if (!mounted) return;
         setState(() {
           _state = _DialogState.notFoundOnline;
         });
       }
+    } on OnlineUnavailableException catch (e) {
+      if (!mounted) return;
+      setState(() => _state = _DialogState.initial);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('$e. Connect to the internet to search the main database.'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _state = _DialogState.initial);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Online search failed: $e'), backgroundColor: AppColors.error),
+      );
+    }
+  }
+
+  /// Not in the admin catalog: try to pre-fill the request form from the
+  /// public Open Food Facts database so the merchant types less. The admin
+  /// still reviews everything before it enters the main catalog.
+  Future<void> _prefillFormFromPublicDatabase() async {
+    try {
+      final hint = await OnlineLookupService.instance.lookupBarcode(widget.barcode);
+      if (hint == null) return;
+      if (_nameController.text.isEmpty) _nameController.text = hint.name;
+      if (_brandController.text.isEmpty) _brandController.text = hint.brand;
+      if (_unitSizeController.text.isEmpty) _unitSizeController.text = hint.unitSize;
+      if (_categories.contains(hint.category)) _selectedCategory = hint.category;
     } catch (_) {
-      if (mounted) {
-        setState(() => _state = _DialogState.notFoundOnline);
-      }
+      // Pre-fill is best effort only.
     }
   }
 
@@ -141,19 +172,25 @@ class _BarcodeNotFoundDialogState extends State<BarcodeNotFoundDialog> {
     setState(() => _isSubmitting = true);
 
     try {
-      await DatabaseHelper.instance.insertProductRequest({
-        'barcode': widget.barcode,
-        'name': _nameController.text.trim(),
-        'brand': _brandController.text.trim().isNotEmpty ? _brandController.text.trim() : 'General',
-        'category': _selectedCategory,
-        'unit_size': _unitSizeController.text.trim().isNotEmpty ? _unitSizeController.text.trim() : 'Standard',
-        'shop_id': widget.shop?.id,
-        'shop_name': widget.shop?.name ?? 'Shop Merchant',
-        'notes': _notesController.text.trim(),
-      });
+      final result = await RemoteCatalogService.instance.submitProductRequest(
+        barcode: widget.barcode,
+        name: _nameController.text.trim(),
+        brand: _brandController.text.trim(),
+        category: _selectedCategory,
+        unitSize: _unitSizeController.text.trim(),
+        notes: _notesController.text.trim(),
+        shop: widget.shop,
+      );
 
       if (mounted) {
         setState(() => _state = _DialogState.submitted);
+        if (result == RequestSubmitResult.queuedOffline) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('You are offline. The request is saved and will be sent to the Admin automatically when you reconnect.'),
+            ),
+          );
+        }
       }
     } catch (e) {
       if (mounted) {

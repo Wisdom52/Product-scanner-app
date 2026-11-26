@@ -1,9 +1,10 @@
 import 'dart:convert';
-import 'dart:io';
+import 'package:cross_file/cross_file.dart';
 import 'package:csv/csv.dart';
 import 'package:file_picker/file_picker.dart';
-import '../models/product.dart';
-import 'database_helper.dart';
+import '../../models/product.dart';
+import '../../services/database_helper.dart' show ImportResult;
+import 'catalog_service.dart';
 
 /// Result summary of an external file pick and parse operation
 class ParsedImportData {
@@ -81,8 +82,7 @@ class ImportService {
     if (file.bytes != null) {
       content = utf8.decode(file.bytes!);
     } else if (file.path != null) {
-      final f = File(file.path!);
-      content = await f.readAsString();
+      content = await XFile(file.path!).readAsString();
     }
 
     if (content.trim().isEmpty) {
@@ -281,7 +281,7 @@ class ImportService {
     required List<Product> products,
     required bool overwriteExisting,
   }) async {
-    return await DatabaseHelper.instance.importProductsBatch(
+    return await CatalogService.instance.importProductsBatch(
       products,
       overwriteExisting: overwriteExisting,
     );

@@ -1,19 +1,22 @@
 import 'package:flutter/material.dart';
-import '../../models/product.dart';
-import '../../services/database_helper.dart';
-import '../../theme/app_colors.dart';
+import '../../../models/product.dart';
+import '../../services/catalog_service.dart';
+import '../../../theme/app_colors.dart';
+import '../scan/scan_screen.dart';
 
-/// Dialog for manually registering or editing a product's 5 essential fields.
+/// Dialog for registering or editing a product's 5 essential fields.
+/// When adding, the barcode can be filled by scanning instead of typing.
 class ProductFormDialog extends StatefulWidget {
   final Product? product; // If null, creates new; if provided, edits existing
+  final String? initialBarcode;
 
-  const ProductFormDialog({super.key, this.product});
+  const ProductFormDialog({super.key, this.product, this.initialBarcode});
 
-  static Future<Product?> show(BuildContext context, {Product? product}) {
+  static Future<Product?> show(BuildContext context, {Product? product, String? initialBarcode}) {
     return showDialog<Product>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => ProductFormDialog(product: product),
+      builder: (ctx) => ProductFormDialog(product: product, initialBarcode: initialBarcode),
     );
   }
 
@@ -39,7 +42,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
   void initState() {
     super.initState();
     final p = widget.product;
-    _barcodeController = TextEditingController(text: p?.barcode ?? '');
+    _barcodeController = TextEditingController(text: p?.barcode ?? widget.initialBarcode ?? '');
     _nameController = TextEditingController(text: p?.name ?? '');
     _brandController = TextEditingController(text: p?.brand ?? '');
     _categoryController = TextEditingController(text: p?.category ?? 'Food & Staples');
@@ -54,6 +57,24 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     _categoryController.dispose();
     _unitSizeController.dispose();
     super.dispose();
+  }
+
+  /// Open the camera and fill the barcode field with the scanned code.
+  Future<void> _scanBarcode() async {
+    final code = await ScanScreen.captureBarcode(context);
+    if (code == null || !mounted) return;
+    setState(() {
+      _barcodeController.text = code;
+      _errorMessage = null;
+    });
+    try {
+      final existing = await CatalogService.instance.getProductByBarcode(code);
+      if (existing != null && mounted) {
+        setState(() => _errorMessage = 'Barcode $code is already in the catalog as "${existing.name}".');
+      }
+    } catch (_) {
+      // Duplicate check is advisory; saving re-checks.
+    }
   }
 
   Future<void> _submit() async {
@@ -80,7 +101,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
           unitSize: unitSize,
           updatedAt: DateTime.now(),
         );
-        await DatabaseHelper.instance.updateProduct(updatedProduct);
+        await CatalogService.instance.updateProduct(updatedProduct);
         if (mounted) Navigator.of(context).pop(updatedProduct);
       } else {
         final newProduct = Product(
@@ -90,7 +111,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
           category: category,
           unitSize: unitSize,
         );
-        final id = await DatabaseHelper.instance.insertProduct(newProduct);
+        final id = await CatalogService.instance.insertProduct(newProduct);
         final createdProduct = newProduct.copyWith(id: id);
         if (mounted) Navigator.of(context).pop(createdProduct);
       }
@@ -166,6 +187,14 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                   hintText: 'e.g. 6161100010214',
                   prefixIcon: const Icon(Icons.qr_code, color: AppColors.textSecondary, size: 18),
                   suffixText: _isEditing ? 'Locked' : null,
+                  suffixIcon: _isEditing
+                      ? null
+                      : IconButton(
+                          tooltip: 'Scan barcode',
+                          icon: const Icon(Icons.qr_code_scanner_rounded, color: AppColors.primary, size: 20),
+                          onPressed: _isSaving ? null : _scanBarcode,
+                        ),
+                  helperText: _isEditing ? null : 'Tap the scanner icon to fill it with the camera',
                 ),
                 validator: (val) {
                   if (val == null || val.trim().isEmpty) return 'Barcode is required';

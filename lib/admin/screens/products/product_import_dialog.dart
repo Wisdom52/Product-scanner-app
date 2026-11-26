@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import '../../models/product.dart';
-import '../../services/database_helper.dart';
+import '../../../models/product.dart';
+import '../../../services/database_helper.dart';
 import '../../services/import_service.dart';
-import '../../theme/app_colors.dart';
+import '../../../theme/app_colors.dart';
 
 /// Comprehensive modal dialog for importing external product records (CSV, JSON)
 /// into the central SQLite product database.

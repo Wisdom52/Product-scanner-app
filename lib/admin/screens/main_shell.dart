@@ -1,10 +1,9 @@
 import 'package:flutter/material.dart';
-import '../theme/app_colors.dart';
-import 'admin/admin_shops_screen.dart';
+import '../../theme/app_colors.dart';
+import 'shops/admin_shops_screen.dart';
 import 'dashboard/dashboard_screen.dart';
 import 'export/export_screen.dart';
 import 'products/products_screen.dart';
-import 'scan/scan_screen.dart';
 
 class MainShell extends StatefulWidget {
   const MainShell({super.key});
@@ -26,11 +25,16 @@ class _MainShellState extends State<MainShell> {
     _shopsKey.currentState?.refreshShops();
   }
 
+  // Tabs: 0 Home · 1 Catalog (includes the scanner) · 2 Shops · 3 Backup
   void _onTabTapped(int index) {
     setState(() => _currentIndex = index);
-    if (index == 0) _dashboardKey.currentState?.refreshData();
-    else if (index == 2) _productsKey.currentState?.refreshProducts();
-    else if (index == 3) _shopsKey.currentState?.refreshShops();
+    if (index == 0) {
+      _dashboardKey.currentState?.refreshData();
+    } else if (index == 1) {
+      _productsKey.currentState?.refreshProducts();
+    } else if (index == 2) {
+      _shopsKey.currentState?.refreshShops();
+    }
   }
 
   @override
@@ -39,8 +43,11 @@ class _MainShellState extends State<MainShell> {
       body: IndexedStack(
         index: _currentIndex,
         children: [
-          DashboardScreen(key: _dashboardKey, onNavigateTab: _onTabTapped),
-          ScanScreen(onDatabaseChanged: _onDatabaseChanged),
+          DashboardScreen(
+            key: _dashboardKey,
+            onNavigateTab: _onTabTapped,
+            onDatabaseChanged: _onDatabaseChanged,
+          ),
           ProductsScreen(key: _productsKey, onDatabaseChanged: _onDatabaseChanged),
           AdminShopsScreen(key: _shopsKey),
           const ExportScreen(),
@@ -69,10 +76,9 @@ class _MainShellState extends State<MainShell> {
           child: Row(
             children: [
               _navItem(0, Icons.grid_view_rounded, Icons.grid_view_rounded, 'Home'),
-              _navItem(2, Icons.inventory_2_outlined, Icons.inventory_2_rounded, 'Catalog'),
-              _centerScanButton(),
-              _navItem(3, Icons.storefront_outlined, Icons.storefront_rounded, 'Shops'),
-              _navItem(4, Icons.backup_outlined, Icons.backup_rounded, 'Backup'),
+              _navItem(1, Icons.inventory_2_outlined, Icons.inventory_2_rounded, 'Catalog'),
+              _navItem(2, Icons.storefront_outlined, Icons.storefront_rounded, 'Shops'),
+              _navItem(3, Icons.backup_outlined, Icons.backup_rounded, 'Backup'),
             ],
           ),
         ),
@@ -98,60 +104,6 @@ class _MainShellState extends State<MainShell> {
             const SizedBox(height: 3),
             Text(
               label,
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                color: active ? AppColors.emeraldPrimary : AppColors.textMuted,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _centerScanButton() {
-    final active = _currentIndex == 1;
-    return GestureDetector(
-      onTap: () => _onTabTapped(1),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
-              width: 46,
-              height: 46,
-              decoration: BoxDecoration(
-                gradient: active
-                    ? const LinearGradient(
-                        colors: [AppColors.emeraldPrimary, AppColors.mintAccent],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      )
-                    : null,
-                color: active ? null : AppColors.surfaceContainerHigh,
-                shape: BoxShape.circle,
-                boxShadow: active
-                    ? [
-                        BoxShadow(
-                          color: AppColors.emeraldPrimary.withValues(alpha: 0.4),
-                          blurRadius: 12,
-                          offset: const Offset(0, 4),
-                        ),
-                      ]
-                    : null,
-              ),
-              child: Icon(
-                Icons.qr_code_scanner_rounded,
-                color: active ? Colors.white : AppColors.textMuted,
-                size: 22,
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              'Scan',
               style: TextStyle(
                 fontSize: 10,
                 fontWeight: active ? FontWeight.w700 : FontWeight.w500,

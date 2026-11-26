@@ -1,5 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -76,6 +79,16 @@ class ReceiptDialog extends StatelessWidget {
     buffer.writeln('Powered by StockPulse Retail');
 
     try {
+      if (kIsWeb) {
+        // Web (admin portal viewing a shop): download the receipt instead.
+        final name = 'Receipt_${sale.receiptNumber}.txt';
+        await XFile.fromData(
+          Uint8List.fromList(utf8.encode(buffer.toString())),
+          name: name,
+          mimeType: 'text/plain',
+        ).saveTo(name);
+        return;
+      }
       final tempDir = await getTemporaryDirectory();
       final file = File('${tempDir.path}/Receipt_${sale.receiptNumber}.txt');
       await file.writeAsString(buffer.toString());

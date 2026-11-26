@@ -1,16 +1,39 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
-import '../../models/product.dart';
-import '../../services/database_helper.dart';
-import '../../theme/app_colors.dart';
+import '../../../models/product.dart';
+import '../../services/catalog_service.dart';
+import '../../../services/database_helper.dart';
+import '../../../theme/app_colors.dart';
 import 'product_detail_sheet.dart';
 import 'product_registration_sheet.dart';
 
+/// Full-screen barcode scanner, opened from the Catalog (and dashboard).
+///
+/// - [ScanScreen.open]: look up the scanned barcode — show the product if it is
+///   in the catalog, otherwise open the registration form with the barcode
+///   already filled in.
+/// - [ScanScreen.captureBarcode]: just scan and return the barcode (used by the
+///   product form to fill its barcode field).
 class ScanScreen extends StatefulWidget {
   final VoidCallback? onDatabaseChanged;
 
-  const ScanScreen({super.key, this.onDatabaseChanged});
+  /// When true, the scanner closes and returns the first barcode it reads.
+  final bool captureOnly;
+
+  const ScanScreen({super.key, this.onDatabaseChanged, this.captureOnly = false});
+
+  static Future<void> open(BuildContext context, {VoidCallback? onDatabaseChanged}) {
+    return Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => ScanScreen(onDatabaseChanged: onDatabaseChanged)),
+    );
+  }
+
+  static Future<String?> captureBarcode(BuildContext context) {
+    return Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => const ScanScreen(captureOnly: true)),
+    );
+  }
 
   @override
   State<ScanScreen> createState() => _ScanScreenState();
@@ -52,8 +75,13 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
     setState(() => _isProcessing = true);
     _scannerController.stop();
 
+    if (widget.captureOnly) {
+      Navigator.of(context).pop(barcode);
+      return;
+    }
+
     try {
-      final existingProduct = await DatabaseHelper.instance.getProductByBarcode(barcode);
+      final existingProduct = await CatalogService.instance.getProductByBarcode(barcode);
 
       if (!mounted) return;
 
@@ -154,7 +182,7 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
                 _handleBarcodeDetected(text);
               }
             },
-            child: const Text('Search / Register'),
+            child: Text(widget.captureOnly ? 'Use Barcode' : 'Search / Register'),
           ),
         ],
       ),
@@ -192,6 +220,21 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
+                      Row(
+                        children: [
+                      // Close scanner
+                      Container(
+                        margin: const EdgeInsets.only(right: 8),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.92),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: IconButton(
+                          tooltip: 'Close scanner',
+                          icon: const Icon(Icons.close_rounded, color: AppColors.textPrimary, size: 20),
+                          onPressed: () => Navigator.of(context).maybePop(),
+                        ),
+                      ),
                       // Torch Toggle
                       Container(
                         decoration: BoxDecoration(
@@ -216,6 +259,8 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
                           },
                         ),
                       ),
+                        ],
+                      ),
 
                       // Live Status Badge
                       Container(
@@ -235,9 +280,9 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
                               ),
                             ),
                             const SizedBox(width: 6),
-                            const Text(
-                              'OFFLINE READY',
-                              style: TextStyle(
+                            Text(
+                              widget.captureOnly ? 'SCAN TO FILL' : 'LIVE CATALOG',
+                              style: const TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
                                 color: AppColors.textPrimary,

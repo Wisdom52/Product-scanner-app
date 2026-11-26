@@ -1,16 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import '../../models/product.dart';
-import '../../models/scan_record.dart';
-import '../../services/app_mode_service.dart';
-import '../../services/database_helper.dart';
-import '../../theme/app_colors.dart';
+import '../../../models/product.dart';
+import '../../../models/scan_record.dart';
+import '../../services/admin_auth_service.dart';
+import '../../services/catalog_service.dart';
+import '../../../services/database_helper.dart';
+import '../../../theme/app_colors.dart';
 import '../scan/product_detail_sheet.dart';
+import '../requests/product_requests_screen.dart';
 import '../scan/product_registration_sheet.dart';
+import '../scan/scan_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
+  /// Tabs: 0 Home · 1 Catalog · 2 Shops · 3 Backup
   final Function(int) onNavigateTab;
-  const DashboardScreen({super.key, required this.onNavigateTab});
+  final VoidCallback? onDatabaseChanged;
+  const DashboardScreen({super.key, required this.onNavigateTab, this.onDatabaseChanged});
 
   @override
   State<DashboardScreen> createState() => DashboardScreenState();
@@ -22,6 +27,7 @@ class DashboardScreenState extends State<DashboardScreen> {
   List<Product>    _recentProducts = [];
   List<ScanRecord> _recentScans    = [];
   bool _isLoading = true;
+  late final Stream<List<Map<String, dynamic>>> _requests = CatalogService.instance.watchRequests();
 
   @override
   void initState() {
@@ -32,9 +38,9 @@ class DashboardScreenState extends State<DashboardScreen> {
   Future<void> refreshData() async {
     setState(() => _isLoading = true);
     try {
-      final p  = await DatabaseHelper.instance.getTotalProductsCount();
-      final c  = await DatabaseHelper.instance.getTotalCategoriesCount();
-      final rp = await DatabaseHelper.instance.getRecentlyAddedProducts(limit: 6);
+      final p  = await CatalogService.instance.getTotalProductsCount();
+      final c  = await CatalogService.instance.getTotalCategoriesCount();
+      final rp = await CatalogService.instance.getRecentlyAddedProducts(limit: 6);
       final rs = await DatabaseHelper.instance.getRecentlyScannedRecords(limit: 8);
       if (mounted) setState(() {
         _totalProducts = p; _totalCategories = c;
@@ -47,13 +53,18 @@ class DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _openByBarcode(String barcode) async {
-    final product = await DatabaseHelper.instance.getProductByBarcode(barcode);
+    final product = await CatalogService.instance.getProductByBarcode(barcode);
     if (!mounted) return;
     if (product != null) {
       await ProductDetailSheet.show(context, product: product, onDeleted: refreshData, onEdited: refreshData);
     } else {
       await ProductRegistrationSheet.show(context, barcode: barcode, onProductSaved: refreshData);
     }
+  }
+
+  Future<void> _openScanner() async {
+    await ScanScreen.open(context, onDatabaseChanged: widget.onDatabaseChanged);
+    refreshData();
   }
 
   Future<void> _confirmSignOut() async {
@@ -72,7 +83,7 @@ class DashboardScreenState extends State<DashboardScreen> {
         ],
       ),
     );
-    if (ok == true) AppModeService.instance.signOut();
+    if (ok == true) AdminAuthService.instance.signOut();
   }
 
   @override
@@ -128,7 +139,7 @@ class DashboardScreenState extends State<DashboardScreen> {
                                 ),
                                 const SizedBox(width: 4),
                                 const Text(
-                                  'Admin · Offline',
+                                  'Admin · Online',
                                   style: TextStyle(fontSize: 10, color: AppColors.textMuted,
                                       fontWeight: FontWeight.w600),
                                 ),
@@ -139,6 +150,34 @@ class DashboardScreenState extends State<DashboardScreen> {
                       ],
                     ),
                     actions: [
+                      StreamBuilder<List<Map<String, dynamic>>>(
+                        stream: _requests,
+                        builder: (context, snap) {
+                          final pending = (snap.data ?? const [])
+                              .where((r) => r['status'] == 'pending')
+                              .length;
+                          return Container(
+                            margin: const EdgeInsets.only(right: 4),
+                            decoration: BoxDecoration(
+                              color: AppColors.shopBgLight,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: IconButton(
+                              tooltip: 'Product Requests',
+                              onPressed: () async {
+                                await ProductRequestsScreen.show(context);
+                                refreshData();
+                              },
+                              icon: Badge(
+                                isLabelVisible: pending > 0,
+                                label: Text('$pending'),
+                                backgroundColor: AppColors.error,
+                                child: const Icon(Icons.inbox_rounded, size: 20, color: AppColors.emeraldPrimary),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                       Container(
                         margin: const EdgeInsets.only(right: 4),
                         decoration: BoxDecoration(
@@ -200,7 +239,7 @@ class DashboardScreenState extends State<DashboardScreen> {
                                     ),
                                     const SizedBox(height: 14),
                                     GestureDetector(
-                                      onTap: () => widget.onNavigateTab(1),
+                                      onTap: _openScanner,
                                       child: Container(
                                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                                         decoration: BoxDecoration(
@@ -236,7 +275,7 @@ class DashboardScreenState extends State<DashboardScreen> {
                               label: 'Products', value: '$_totalProducts',
                               icon: Icons.inventory_2_rounded,
                               color: AppColors.emeraldPrimary, bg: AppColors.shopBgLight,
-                              onTap: () => widget.onNavigateTab(2),
+                              onTap: () => widget.onNavigateTab(1),
                             )),
                             const SizedBox(width: 12),
                             Expanded(child: _statCard(
@@ -258,17 +297,17 @@ class DashboardScreenState extends State<DashboardScreen> {
                           mainAxisSpacing: 10,
                           childAspectRatio: 0.9,
                           children: [
-                            _quickAction(Icons.qr_code_scanner_rounded, 'Scan', AppColors.emeraldPrimary, () => widget.onNavigateTab(1)),
-                            _quickAction(Icons.inventory_2_rounded, 'Catalog', AppColors.shopPrimary, () => widget.onNavigateTab(2)),
-                            _quickAction(Icons.storefront_rounded, 'Shops', AppColors.amber, () => widget.onNavigateTab(3)),
-                            _quickAction(Icons.backup_rounded, 'Backup', AppColors.green, () => widget.onNavigateTab(4)),
+                            _quickAction(Icons.qr_code_scanner_rounded, 'Scan', AppColors.emeraldPrimary, _openScanner),
+                            _quickAction(Icons.inventory_2_rounded, 'Catalog', AppColors.shopPrimary, () => widget.onNavigateTab(1)),
+                            _quickAction(Icons.storefront_rounded, 'Shops', AppColors.amber, () => widget.onNavigateTab(2)),
+                            _quickAction(Icons.backup_rounded, 'Backup', AppColors.green, () => widget.onNavigateTab(3)),
                           ],
                         ),
 
                         const SizedBox(height: 28),
 
                         // Recently added
-                        _sectionHeader('Recently Added', 'View All', () => widget.onNavigateTab(2)),
+                        _sectionHeader('Recently Added', 'View All', () => widget.onNavigateTab(1)),
                         const SizedBox(height: 10),
                         if (_recentProducts.isEmpty)
                           _emptyCard('No products yet. Tap "Scan" to add your first product.')

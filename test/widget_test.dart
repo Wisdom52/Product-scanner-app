@@ -7,7 +7,7 @@ import 'package:product_scanner_app/models/shop.dart';
 import 'package:product_scanner_app/models/shop_item.dart';
 import 'package:product_scanner_app/models/shop_expense.dart';
 import 'package:product_scanner_app/services/database_helper.dart';
-import 'package:product_scanner_app/services/import_service.dart';
+import 'package:product_scanner_app/admin/services/import_service.dart';
 
 void main() {
   group('Master Product Model Tests', () {

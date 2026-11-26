@@ -1,8 +1,8 @@
-import 'dart:io';
+import 'package:cross_file/cross_file.dart';
 import 'package:flutter/material.dart';
-import '../../services/database_helper.dart';
-import '../../services/export_service.dart';
-import '../../theme/app_colors.dart';
+import '../../services/catalog_service.dart';
+import '../../../services/export_service.dart';
+import '../../../theme/app_colors.dart';
 import '../products/product_import_dialog.dart';
 
 class ExportScreen extends StatefulWidget {
@@ -19,7 +19,7 @@ class _ExportScreenState extends State<ExportScreen> {
   bool _isLoading = true;
   bool _isExporting = false;
 
-  File? _lastExportedFile;
+  XFile? _lastExportedFile;
   String? _lastExportedType;
 
   @override
@@ -31,14 +31,14 @@ class _ExportScreenState extends State<ExportScreen> {
   Future<void> _loadStats() async {
     setState(() => _isLoading = true);
     try {
-      final totalP = await DatabaseHelper.instance.getTotalProductsCount();
-      final totalC = await DatabaseHelper.instance.getTotalCategoriesCount();
-      final shops = await DatabaseHelper.instance.getShops();
+      final totalP = await CatalogService.instance.getTotalProductsCount();
+      final totalC = await CatalogService.instance.getTotalCategoriesCount();
+      final totalS = await CatalogService.instance.getShopsCount();
       if (mounted) {
         setState(() {
           _totalProducts = totalP;
           _totalCategories = totalC;
-          _totalShops = shops.length;
+          _totalShops = totalS;
           _isLoading = false;
         });
       }
@@ -50,7 +50,9 @@ class _ExportScreenState extends State<ExportScreen> {
   Future<void> _exportCsv({bool shareImmediately = false}) async {
     setState(() => _isExporting = true);
     try {
-      final file = await ExportService.instance.exportToCsv();
+      final file = await ExportService.instance.exportToCsv(
+        products: await CatalogService.instance.getProducts(),
+      );
       setState(() {
         _lastExportedFile = file;
         _lastExportedType = 'CSV';
@@ -68,7 +70,7 @@ class _ExportScreenState extends State<ExportScreen> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Exported CSV to: ${file.path.split('/').last}',
+                    'Exported CSV to: ${file.name}',
                     style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
                 ),
@@ -97,7 +99,9 @@ class _ExportScreenState extends State<ExportScreen> {
   Future<void> _exportJson({bool shareImmediately = false}) async {
     setState(() => _isExporting = true);
     try {
-      final file = await ExportService.instance.exportToJson();
+      final file = await ExportService.instance.exportToJson(
+        products: await CatalogService.instance.getProducts(),
+      );
       setState(() {
         _lastExportedFile = file;
         _lastExportedType = 'JSON';
@@ -115,7 +119,7 @@ class _ExportScreenState extends State<ExportScreen> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Exported JSON backup to: ${file.path.split('/').last}',
+                    'Exported JSON backup to: ${file.name}',
                     style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
                 ),
@@ -144,7 +148,10 @@ class _ExportScreenState extends State<ExportScreen> {
   Future<void> _exportShopsCsv({bool shareImmediately = false}) async {
     setState(() => _isExporting = true);
     try {
-      final file = await ExportService.instance.exportAllShopsOverviewToCsv();
+      final file = await ExportService.instance.exportShopsDirectoryToCsv(
+        await CatalogService.instance.getShops(),
+        requestCounts: await CatalogService.instance.getRequestCountsByShop(),
+      );
       setState(() {
         _lastExportedFile = file;
         _lastExportedType = 'Shops Directory CSV';
@@ -162,7 +169,7 @@ class _ExportScreenState extends State<ExportScreen> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Exported Shops Directory to: ${file.path.split('/').last}',
+                    'Exported Shops Directory to: ${file.name}',
                     style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
                 ),
@@ -461,7 +468,7 @@ class _ExportScreenState extends State<ExportScreen> {
 
                   const SizedBox(height: 16),
 
-                  // Option 3: Shops Directory & Inventories (.csv)
+                  // Option 3: Shops Directory (.csv)
                   _buildFormatCard(
                     icon: Icons.storefront_outlined,
                     iconBg: AppColors.tagAmberBg,
@@ -470,7 +477,7 @@ class _ExportScreenState extends State<ExportScreen> {
                     badge: 'Multi-Shop',
                     badgeBg: AppColors.tagAmberBg,
                     badgeText: AppColors.tagAmberText,
-                    description: 'Tabular directory of all registered shops, owner contacts, locations, currency, stock counts, and total inventory values.',
+                    description: 'Directory of registered shops: owner contacts, locations, currency, branches and product requests sent. Shop sales and stock stay private.',
                     onExport: () => _exportShopsCsv(shareImmediately: false),
                     onShare: () => _exportShopsCsv(shareImmediately: true),
                     buttonColor: AppColors.tagAmberText,
@@ -517,7 +524,7 @@ class _ExportScreenState extends State<ExportScreen> {
                           ),
                           const SizedBox(height: 8),
                           Text(
-                            _lastExportedFile!.path,
+                            _lastExportedFile!.name,
                             style: const TextStyle(
                               fontFamily: 'monospace',
                               fontSize: 10,

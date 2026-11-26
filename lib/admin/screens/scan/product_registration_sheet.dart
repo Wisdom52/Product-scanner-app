@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
-import '../../models/product.dart';
-import '../../services/database_helper.dart';
-import '../../theme/app_colors.dart';
+import '../../../models/product.dart';
+import '../../services/catalog_service.dart';
+import '../../../services/database_helper.dart';
+import '../../../theme/app_colors.dart';
 
 /// Modal bottom sheet for registering a newly scanned or unmapped barcode.
 /// Strictly implements the 5 essential fields defined in DESCRIPTION.docx:
@@ -107,7 +108,7 @@ class _ProductRegistrationSheetState extends State<ProductRegistrationSheet> {
     );
 
     try {
-      final id = await DatabaseHelper.instance.insertProduct(newProduct);
+      final id = await CatalogService.instance.insertProduct(newProduct);
       final savedProduct = newProduct.copyWith(id: id);
 
       // Log the scan match

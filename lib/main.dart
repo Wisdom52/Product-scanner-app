@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'config/supabase_config.dart';
 import 'screens/root_navigation.dart';
 import 'services/app_mode_service.dart';
 import 'services/database_helper.dart';
+import 'services/remote_catalog_service.dart';
+import 'services/shop_directory_service.dart';
 import 'theme/app_theme.dart';
 
 void main() async {
@@ -24,8 +27,30 @@ void main() async {
   // Initialize App Mode & Shop Service
   await AppModeService.instance.init();
 
+  // Connect to the admin's online catalog (optional — the app works offline
+  // without it) and deliver any product requests queued while offline.
+  await SupabaseConfig.initialize();
+  RemoteCatalogService.instance.startBackgroundSync();
+  _syncOnResume = AppLifecycleListener(
+    onResume: () => RemoteCatalogService.instance.syncAll(),
+  );
+
+  // When a shop owner logs in (or edits their shop), list the shop's
+  // administrative details in the admin directory. Nothing else is shared.
+  AppModeService.instance.addListener(() {
+    final mode = AppModeService.instance;
+    final main = mode.currentMainShop;
+    if (mode.isShopOwner && main != null) {
+      ShopDirectoryService.instance.ensureRegistered(main);
+    }
+  });
+
   runApp(const StockPulseApp());
 }
+
+// Kept alive for the lifetime of the app.
+// ignore: unused_element
+AppLifecycleListener? _syncOnResume;
 
 class StockPulseApp extends StatelessWidget {
   const StockPulseApp({super.key});

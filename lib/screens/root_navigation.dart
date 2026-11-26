@@ -1,12 +1,11 @@
 import 'package:flutter/material.dart';
 import '../services/app_mode_service.dart';
 import 'auth/auth_gateway_screen.dart';
-import 'main_shell.dart';
 import 'shop/shop_shell.dart';
 
-/// Root navigation router that switches cleanly between the
-/// Authentication/Portal Gateway, Administrator workspace,
-/// and Shop Owner workspace.
+/// Root navigation router for the shop/merchant app: switches between the
+/// Authentication/Portal Gateway and the Shop Owner workspace.
+/// (The Administrator portal is a separate web app — see lib/main_admin.dart.)
 class RootNavigation extends StatefulWidget {
   const RootNavigation({super.key});
 
@@ -40,16 +39,15 @@ class _RootNavigationState extends State<RootNavigation> {
       return const AuthGatewayScreen();
     }
 
-    // 2. If authenticated as Shop Owner with active shop
-    if (service.isShopOwner && service.activeShop != null) {
-      return ShopShell(
-        key: ValueKey('shop_${service.activeShop!.id}'),
-        shop: service.activeShop!,
-      );
+    // 2. Authenticated Shop Owner workspace
+    final shop = service.activeShop;
+    if (shop == null) {
+      return const AuthGatewayScreen();
     }
-
-    // 3. Authenticated Administrator Workspace
-    return const MainShell();
+    return ShopShell(
+      key: ValueKey('shop_${shop.id}'),
+      shop: shop,
+    );
   }
 }
 

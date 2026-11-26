@@ -1,5 +1,6 @@
 import 'dart:convert';
-import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:http/http.dart' as http;
 import '../models/product.dart';
 
 /// Service to query the online master barcode database
@@ -12,19 +13,19 @@ class OnlineLookupService {
     final cleanBarcode = barcode.trim();
     if (cleanBarcode.isEmpty) return null;
 
-    final client = HttpClient();
-    client.connectionTimeout = const Duration(seconds: 5);
-
     try {
       final uri = Uri.parse('https://world.openfoodfacts.org/api/v2/product/$cleanBarcode.json');
-      final request = await client.getUrl(uri);
-      request.headers.set('User-Agent', 'StockPulseApp/1.0 (Android; FMCG Retail)');
+      // Browsers do not allow overriding User-Agent, so only send it natively.
+      const headers = kIsWeb
+          ? <String, String>{}
+          : {'User-Agent': 'StockPulseApp/1.0 (Android; FMCG Retail)'};
 
-      final response = await request.close().timeout(const Duration(seconds: 5));
+      final response = await http
+          .get(uri, headers: headers)
+          .timeout(const Duration(seconds: 5));
 
       if (response.statusCode == 200) {
-        final body = await response.transform(utf8.decoder).join();
-        final data = jsonDecode(body) as Map<String, dynamic>;
+        final data = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
 
         if (data['status'] == 1 && data['product'] != null) {
           final prod = data['product'] as Map<String, dynamic>;
@@ -51,8 +52,6 @@ class OnlineLookupService {
     } catch (_) {
       // Offline, timeout, or lookup missed
       return null;
-    } finally {
-      client.close();
     }
   }
 
