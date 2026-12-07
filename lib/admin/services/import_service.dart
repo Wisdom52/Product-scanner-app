@@ -4,6 +4,7 @@ import 'package:csv/csv.dart';
 import 'package:file_picker/file_picker.dart';
 import '../../models/product.dart';
 import '../../services/database_helper.dart' show ImportResult;
+import '../../services/export_service.dart';
 import 'catalog_service.dart';
 
 /// Result summary of an external file pick and parse operation
@@ -130,7 +131,11 @@ class ImportService {
       fieldDelimiter: delimiter,
       eol: '\n',
       shouldParseNumbers: false,
-    ).convert(csvString.replaceAll('\r\n', '\n').replaceAll('\r', '\n'));
+    ).convert(csvString.replaceAll('\r\n', '\n').replaceAll('\r', '\n'))
+        // Files exported by StockPulse protect cells from spreadsheet
+        // formulas with a leading ' — remove it again.
+        .map((r) => [for (final c in r) c is String ? ExportService.csvUnsafe(c) : c])
+        .toList();
 
     if (rows.isEmpty) {
       return (products: products, warnings: ['CSV file contains no readable rows.']);

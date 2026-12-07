@@ -268,7 +268,11 @@ lib/
 4. Copy `supabase.json.example` to `supabase.json` and fill in your values from **Project Settings → API**: the Project URL, and the **publishable** key (or legacy **anon** key). `supabase.json` is git-ignored. Never use the secret / service_role key in the apps.
 5. Pass the file to every `flutter run` / `flutter build` with `--dart-define-from-file=supabase.json`.
 
-**Shop logins:** shops sign up and log in with a phone number and password through the `shop_sign_up` / `shop_sign_in` functions in the schema. No SMS provider or Supabase Auth setup is needed for shops. Passwords are bcrypt-hashed, five wrong attempts lock an account for 15 minutes, and sessions can be revoked. Owners who forget their password are helped by support: **Shops → (shop) → Reset login** in the admin portal sets a temporary password.
+**Shop logins:** shops sign up and log in with a phone number and password through the `shop_sign_up` / `shop_sign_in` functions in the schema. No SMS provider or Supabase Auth setup is needed for shops. Passwords are bcrypt-hashed (cost 12). Sign-in is rate limited per network and per number, with an account lock that grows longer each time. Owners see and can sign out their devices. Owners who forget their password are helped by support: **Shops → (shop) → Reset login** in the admin portal sets a temporary password, records how the owner's identity was checked, and makes the owner choose a new password at the next login.
+
+**Administrators** must use two-factor authentication. They set up an authenticator app on their first sign-in. Only invited email addresses can create an account.
+
+**Before going live**, work through the checklist in [docs/OPERATIONS.md](docs/OPERATIONS.md). It covers Supabase settings, release signing, hosting headers, backups and incident response. Security reports: see [SECURITY.md](SECURITY.md).
 
 Without `supabase.json`, the shop app can't log in or register. Only "Check Online Database" and sending requests are unavailable; requests are queued until the app is built with Supabase settings.
 
@@ -300,6 +304,8 @@ flutter run --dart-define-from-file=supabase.json
 flutter build apk --release --dart-define-from-file=supabase.json
 ```
 
+**Release builds** are signed with the key in `android/key.properties` (copy `android/key.properties.example`; never commit it). Without it, the build warns and uses the debug key, which is fine for testing but must never be published. For the Play Store, build an app bundle with `--obfuscate --split-debug-info=build/symbols`, and replace the `com.example` application id first (see docs/OPERATIONS.md).
+
 APK output: `build/app/outputs/flutter-apk/app-release.apk`
 
 ### Administrator web app
@@ -312,13 +318,53 @@ flutter run -d chrome -t lib/main_admin.dart --dart-define-from-file=supabase.js
 flutter build web -t lib/main_admin.dart --dart-define-from-file=supabase.json
 ```
 
-Web output: `build/web/` — deploy to any static host (Firebase Hosting, Netlify, Nginx…). The camera scanner needs HTTPS (or `localhost`).
+Web output: `build/web/`. Deploy it to any static host (Firebase Hosting, Netlify, Nginx…) **over HTTPS only**, with the security headers from [`web/_headers`](web/_headers). Netlify and Cloudflare Pages apply them automatically; for other hosts see docs/OPERATIONS.md.
 
 `web/sqlite3.wasm` and `web/sqflite_sw.js` provide SQLite in the browser. If they go missing, regenerate them with `dart run sqflite_common_ffi_web:setup`.
 
 ---
 
 ## 📜 Changelog
+
+### Dec 2026: Security hardening for production
+**Re-run `supabase/schema.sql`** after updating. Shops and admins must also install or open the new app and portal versions: the old ones can no longer send requests or look up products.
+
+- **Shop sign-in:**
+  - rate limits per network, per number and globally, checked before any password work;
+  - an account lock that doubles on every repeat (up to 24 hours);
+  - bcrypt cost raised to 12, and old hashes are upgraded at the next login;
+  - wrong current passwords during "Change password" are throttled and end the session.
+- **Sessions:** a 180-day absolute limit; each session is labelled with its device; new **Signed-in Devices** screen (sign out one device or all others).
+- **Shop phone:**
+  - the session token moved to secure storage (Keystore);
+  - a mandatory **app PIN** when "Keep me logged in" is on: asked at start and after 2 minutes in the background, and 5 wrong PINs sign out;
+  - Android backups are turned off for app data;
+  - after 14 days without reaching the server, the shop only reopens online.
+- **Requests and lookups:** these now need a signed-in shop (`submit_product_request`, `lookup_product(p_token, …)`, `shop_requests(p_token)`). They are rate limited, shop details come from the account, and phone numbers are no longer copied onto requests.
+- **Admin portal:**
+  - two-factor authentication is mandatory, enforced in the database (`admin_role()` needs aal2), with a setup step at first sign-in;
+  - only invited addresses can create Supabase accounts;
+  - the idle sign-out also applies when the portal is reopened;
+  - **Reset login** needs a reason and forces a password change;
+  - phone numbers are shown to support staff only;
+  - the audit log is visible to super admins only.
+- **Market insights:**
+  - fixed periods only (4/8/12/26 weeks);
+  - counties with fewer than 10 shops are left out everywhere;
+  - totals carry ±5% seeded noise;
+  - the version of the consent text the owner agreed to is recorded.
+- **Data protection:**
+  - IP addresses are stored as keyed HMACs (secret in the locked `app_secrets` table);
+  - sign-ups are also limited per network;
+  - deleting a shop also removes its lookup stats, its sign-in history, and its personal details in requests and the audit log;
+  - CSV exports are protected against spreadsheet formula injection.
+- **Database hygiene:** every function uses `search_path = public, pg_temp`, and clients can no longer create objects in `public`.
+- **Release and operations:**
+  - release signing from `android/key.properties`;
+  - `web/_headers` (CSP, HSTS, …);
+  - GitHub Actions CI (analyze, tests, secret check, OSV dependency scan), Dependabot, and an optional encrypted nightly database backup;
+  - `SECURITY.md` and the `docs/OPERATIONS.md` runbook.
+- **New tests:** `test/security_helpers_test.dart` (PBKDF2 against the RFC vectors, PIN rules, CSV protection).
 
 ### Dec 2026: Store items with their own codes
 - Create, edit and delete store-specific codes for loose and unbranded goods to track their stock and sales; cashiers add them from Browse Stock (see Shop Inventory Manager). Local SQLite gets a `products.store_shop_id` column, added automatically on start-up.

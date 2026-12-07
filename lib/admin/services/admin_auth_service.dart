@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../config/supabase_config.dart';
 
@@ -26,7 +27,7 @@ enum AdminRole {
   }
 }
 
-enum LoginStep { done, needsMfa, failed, checkEmail }
+enum LoginStep { done, needsMfa, needsMfaSetup, failed, checkEmail }
 
 class LoginOutcome {
   final LoginStep step;
@@ -37,8 +38,10 @@ class LoginOutcome {
 /// Authentication for the Administrator web portal, backed by Supabase Auth.
 ///
 /// A user may enter the portal only if they are listed in the `admins` table.
-/// Admins who enabled two-factor authentication must enter a code from their
-/// authenticator app after their password. Sessions persist across reloads.
+/// Two-factor authentication is required: after their password, admins enter
+/// a code from their authenticator app (and set one up on their first
+/// sign-in). The database grants nothing to a session without a verified
+/// code. Sessions persist across reloads, but not past [idleLimit] without use.
 class AdminAuthService extends ChangeNotifier {
   static final AdminAuthService instance = AdminAuthService._internal();
   AdminAuthService._internal();
@@ -58,6 +61,28 @@ class AdminAuthService extends ChangeNotifier {
   String? _mfaFactorId;
   bool get needsMfa => _mfaFactorId != null;
 
+  /// Set while the password was accepted but the admin has no authenticator
+  /// app yet and must add one before entering.
+  bool _mfaSetupRequired = false;
+  bool get needsMfaSetup => _mfaSetupRequired;
+
+  /// Signed out after this long without mouse or keyboard use, including
+  /// when the portal is reopened later.
+  static const idleLimit = Duration(minutes: 30);
+  static const _kLastActive = 'admin_last_active';
+  DateTime _lastSaved = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Record activity (called by the workspace on input; saved at most every
+  /// 30 seconds).
+  void touch() {
+    final now = DateTime.now();
+    if (now.difference(_lastSaved) < const Duration(seconds: 30)) return;
+    _lastSaved = now;
+    SharedPreferences.getInstance()
+        .then((p) => p.setInt(_kLastActive, now.millisecondsSinceEpoch))
+        .catchError((_) => false);
+  }
+
   /// Why the admin was signed out (e.g. inactivity), shown on the login page.
   String? signOutReason;
 
@@ -76,6 +101,19 @@ class AdminAuthService extends ChangeNotifier {
     if (auth == null) return;
 
     if (auth.currentSession != null) {
+      // The portal was closed without signing out: the session may only be
+      // reused within the idle limit.
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final last = prefs.getInt(_kLastActive);
+        if (last == null ||
+            DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(last)) >= idleLimit) {
+          await signOut(reason: 'You were signed out after ${idleLimit.inMinutes} minutes of inactivity.');
+        }
+      } catch (_) {}
+    }
+
+    if (auth.currentSession != null) {
       try {
         final outcome = await _afterPassword(logSignIn: false);
         if (outcome.step == LoginStep.failed) await auth.signOut();
@@ -85,7 +123,7 @@ class AdminAuthService extends ChangeNotifier {
     }
 
     _authSub ??= auth.onAuthStateChange.listen((data) {
-      if (data.event == AuthChangeEvent.signedOut && (_isAuthenticated || needsMfa)) {
+      if (data.event == AuthChangeEvent.signedOut && (_isAuthenticated || needsMfa || needsMfaSetup)) {
         _clear();
         notifyListeners();
       }
@@ -98,6 +136,7 @@ class AdminAuthService extends ChangeNotifier {
     _role = null;
     _email = null;
     _mfaFactorId = null;
+    _mfaSetupRequired = false;
   }
 
   /// Sign in with email and password.
@@ -137,8 +176,8 @@ class AdminAuthService extends ChangeNotifier {
     if (auth == null) {
       return const LoginOutcome(LoginStep.failed, 'Online database is not configured.');
     }
-    if (password.length < 8) {
-      return const LoginOutcome(LoginStep.failed, 'Choose a password of at least 8 characters.');
+    if (password.length < 12) {
+      return const LoginOutcome(LoginStep.failed, 'Choose a password of at least 12 characters.');
     }
     try {
       final res = await auth.signUp(
@@ -183,7 +222,32 @@ class AdminAuthService extends ChangeNotifier {
         return const LoginOutcome(LoginStep.needsMfa);
       }
     }
+    if (auth.mfa.getAuthenticatorAssuranceLevel().currentLevel != AuthenticatorAssuranceLevels.aal2) {
+      // No authenticator app yet: administrators must add one first.
+      final pending = await SupabaseConfig.client.rpc('admin_pending_role');
+      if (AdminRole.fromValue(pending as String?) == null) {
+        _clear();
+        return const LoginOutcome(LoginStep.failed, 'This account is not an administrator.');
+      }
+      _mfaSetupRequired = true;
+      _isAuthenticated = false;
+      notifyListeners();
+      return const LoginOutcome(LoginStep.needsMfaSetup);
+    }
     return _loadProfile(logSignIn: logSignIn);
+  }
+
+  /// The admin added their authenticator app during sign-in: enter.
+  Future<LoginOutcome> completeMfaSetup() async {
+    try {
+      final outcome = await _loadProfile(logSignIn: true);
+      if (outcome.step == LoginStep.failed) await _auth?.signOut();
+      return outcome;
+    } catch (_) {
+      await _auth?.signOut();
+      _clear();
+      return const LoginOutcome(LoginStep.failed, 'Could not verify administrator access.');
+    }
   }
 
   Future<LoginOutcome> _loadProfile({required bool logSignIn}) async {
@@ -196,7 +260,10 @@ class AdminAuthService extends ChangeNotifier {
     _role = role;
     _email = (me as Map)['email'] as String?;
     _mfaFactorId = null;
+    _mfaSetupRequired = false;
     _isAuthenticated = true;
+    _lastSaved = DateTime.fromMillisecondsSinceEpoch(0);
+    touch();
     notifyListeners();
     if (logSignIn) unawaited(logAction('auth.sign_in', 'admin', entityId: userId, summary: _email));
     return const LoginOutcome(LoginStep.done);
@@ -271,7 +338,13 @@ class AdminAuthService extends ChangeNotifier {
     unawaited(logAction('auth.mfa_enabled', 'admin', entityId: userId, summary: email));
   }
 
+  /// Remove an authenticator app. The last one can't be removed: two-factor
+  /// authentication is required.
   Future<void> removeMfaFactor(String factorId) async {
+    final factors = await verifiedFactors();
+    if (factors.where((f) => f.status == FactorStatus.verified && f.id != factorId).isEmpty) {
+      throw Exception('Two-factor authentication is required. Add another authenticator app first.');
+    }
     await _auth!.mfa.unenroll(factorId);
     unawaited(logAction('auth.mfa_disabled', 'admin', entityId: userId, summary: email));
   }

@@ -153,6 +153,7 @@ class _ShopAccountDialogState extends State<ShopAccountDialog> {
     ]..shuffle(rnd);
     final tempPassword = picked.join();
     final phoneCtrl = TextEditingController(text: _shop.loginPhone.isNotEmpty ? '+${_shop.loginPhone}' : _shop.phone);
+    final reasonCtrl = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -174,13 +175,22 @@ class _ShopAccountDialogState extends State<ShopAccountDialog> {
                 keyboardType: TextInputType.phone,
                 decoration: const InputDecoration(labelText: 'Login phone number'),
               ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: reasonCtrl,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'How did you confirm this is the owner? (kept in the audit log)',
+                  hintText: 'e.g. Called back the registered number, owner confirmed shop name and location',
+                ),
+              ),
               const SizedBox(height: 14),
               const Text('Temporary password', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
               const SizedBox(height: 4),
               SelectableText(tempPassword,
                   style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, letterSpacing: 2)),
               const SizedBox(height: 4),
-              const Text('Give it to the owner; they can change it under Account → Change Password.',
+              const Text('Give it to the owner; they must choose a new password when they log in.',
                   style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
             ],
           ),
@@ -192,11 +202,17 @@ class _ShopAccountDialogState extends State<ShopAccountDialog> {
       ),
     );
     final phone = phoneCtrl.text;
+    final reason = reasonCtrl.text.trim();
     phoneCtrl.dispose();
+    reasonCtrl.dispose();
     if (ok != true) return;
+    if (reason.length < 10) {
+      _snack('Describe how you confirmed the identity of the owner (at least 10 characters).', error: true);
+      return;
+    }
     setState(() => _saving = true);
     try {
-      await AdminDataService.instance.resetShopLogin(_shop.id, temporaryPassword: tempPassword, phone: phone);
+      await AdminDataService.instance.resetShopLogin(_shop.id, temporaryPassword: tempPassword, phone: phone, reason: reason);
       await Clipboard.setData(ClipboardData(text: tempPassword));
       _snack('Login reset. Temporary password $tempPassword copied to the clipboard');
       await _load();

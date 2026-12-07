@@ -1,0 +1,8 @@
+# Copy to android/key.properties (git-ignored) and fill in. Create the key once:
+#   keytool -genkey -v -keystore %USERPROFILE%\stockpulse-upload.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+# Keep the .jks file and these passwords somewhere safe (a password manager):
+# losing them means you can no longer publish updates.
+storePassword=CHANGE_ME
+keyPassword=CHANGE_ME
+keyAlias=upload
+storeFile=C:/Users/YOU/stockpulse-upload.jks

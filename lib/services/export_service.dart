@@ -13,6 +13,25 @@ class ExportService {
   static final ExportService instance = ExportService._();
   ExportService._();
 
+  /// CSV text for [rows], safe to open in Excel / Google Sheets: text cells
+  /// starting with `= + - @`, a tab or a carriage return get a leading `'`
+  /// so spreadsheet apps show them as text instead of running them as
+  /// formulas (product names and shop details are typed by shops).
+  /// Numbers are left as they are.
+  static String toCsv(List<List<dynamic>> rows) => const ListToCsvConverter()
+      .convert([for (final r in rows) [for (final c in r) c is String ? csvSafe(c) : c]]);
+
+  static final _formulaStart = RegExp(r'^[=+\-@\t\r]');
+
+  /// One cell made safe for spreadsheet apps (see [toCsv]).
+  static String csvSafe(String value) => _formulaStart.hasMatch(value) ? "'$value" : value;
+
+  /// Undo [csvSafe] when reading a file this app exported.
+  static String csvUnsafe(String value) =>
+      value.length > 1 && value.startsWith("'") && _formulaStart.hasMatch(value.substring(1))
+          ? value.substring(1)
+          : value;
+
   /// Generate a CSV file of master products. Pass [products] to export a
   /// specific list (e.g. the online catalog); defaults to the local database.
   Future<XFile> exportToCsv({List<Product>? products}) async {
@@ -43,7 +62,7 @@ class ExportService {
       ]);
     }
 
-    final csvContent = const ListToCsvConverter().convert(rows);
+    final csvContent = toCsv(rows);
 
     final timestamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
     return _saveText('Product_Database_$timestamp.csv', csvContent, mimeType: 'text/csv');
@@ -110,7 +129,7 @@ class ExportService {
       ]);
     }
 
-    final csvContent = const ListToCsvConverter().convert(rows);
+    final csvContent = toCsv(rows);
     final safeShopName = shopName.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_');
     final timestamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
     return _saveText('Inventory_${safeShopName}_$timestamp.csv', csvContent, mimeType: 'text/csv');
@@ -145,7 +164,7 @@ class ExportService {
       ]);
     }
 
-    final csvContent = const ListToCsvConverter().convert(rows);
+    final csvContent = toCsv(rows);
     final safeShopName = shopName.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_');
     final timestamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
     return _saveText('Sales_${safeShopName}_$timestamp.csv', csvContent, mimeType: 'text/csv');
@@ -191,7 +210,7 @@ class ExportService {
       ]);
     }
 
-    final csvContent = const ListToCsvConverter().convert(rows);
+    final csvContent = toCsv(rows);
     final timestamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
     return _saveText('Shops_Directory_$timestamp.csv', csvContent, mimeType: 'text/csv');
   }
@@ -219,7 +238,7 @@ class ExportService {
         pct(p['promo_share']), pct(p['out_of_stock']), pct(p['low_stock']),
       ]);
     }
-    final csvContent = const ListToCsvConverter().convert(rows);
+    final csvContent = toCsv(rows);
     final county = ('${report['county'] ?? 'Kenya'}').replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_');
     final timestamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
     return _saveText('Market_Insights_${county}_$timestamp.csv', csvContent, mimeType: 'text/csv');

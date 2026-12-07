@@ -158,12 +158,16 @@ class AdminDataService {
   }
 
   /// Set a temporary login password (and optionally the login phone number)
-  /// for a shop whose owner forgot it. Signs the shop out everywhere.
-  Future<void> resetShopLogin(String shopId, {required String temporaryPassword, String? phone}) async {
+  /// for a shop whose owner forgot it. Signs the shop out everywhere; the
+  /// owner must choose a new password at the next sign-in. [reason] (how the
+  /// owner's identity was confirmed) is kept in the audit log.
+  Future<void> resetShopLogin(String shopId,
+      {required String temporaryPassword, String? phone, required String reason}) async {
     await _db.rpc('admin_reset_shop_login', params: {
       'p_id': shopId,
       'p_new_password': temporaryPassword,
       'p_phone': (phone == null || phone.trim().isEmpty) ? null : phone.trim(),
+      'p_reason': reason.trim(),
     });
   }
 

@@ -460,14 +460,18 @@ class CatalogService {
   // ── Shops directory (administrative details only) ───────────────────────
 
   Future<List<Map<String, dynamic>>> getShops() async {
-    // Sign-in secrets (password hash, lockout) aren't readable by admins.
-    final rows = await _db
-        .from('shops')
-        .select('id, name, owner_name, phone, location, currency, branch_count, registered_at, '
-            'last_seen_at, status, status_reason, verified_at, plan, billing_status, paid_until, '
-            'app_version, branch_names')
-        .order('name', ascending: true);
-    return List<Map<String, dynamic>>.from(rows);
+    // Through admin_shop_overview(): sign-in secrets are never returned, and
+    // phone numbers only to support staff.
+    const keep = [
+      'id', 'name', 'owner_name', 'phone', 'location', 'currency', 'branch_count', 'registered_at',
+      'last_seen_at', 'status', 'status_reason', 'verified_at', 'plan', 'billing_status', 'paid_until',
+      'app_version', 'branch_names',
+    ];
+    final res = await _db.rpc('admin_shop_overview');
+    return [
+      for (final m in (res as List? ?? const []))
+        {for (final k in keep) k: (m as Map)[k]},
+    ];
   }
 
   Future<int> getShopsCount() => _db.from('shops').select('id').count(CountOption.exact).then((r) => r.count);

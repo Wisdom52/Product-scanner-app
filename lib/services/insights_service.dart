@@ -37,6 +37,10 @@ class InsightsService extends ChangeNotifier {
   /// How many finished weeks are sent at most (the server keeps 10).
   static const maxWeeksBack = 8;
 
+  /// Version of the consent text in the Market Insights sheet. Change it
+  /// whenever that text changes, so the server records which one was agreed.
+  static const consentVersion = '2026-12-v1';
+
   /// Local stock snapshots older than this are deleted.
   static const keepSnapshotDays = 70;
 
@@ -161,6 +165,7 @@ class InsightsService extends ChangeNotifier {
         'p_token': token,
         'p_consent': consent,
         'p_county': county,
+        'p_consent_version': consentVersion,
       }).timeout(_timeout);
       if (res is! Map) return 'Unexpected response from the server. Please try again.';
       if (res['success'] != true) {

@@ -1,0 +1,45 @@
+# Analyze, test and scan dependencies on every push and pull request.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: No secrets in the repository
+        run: |
+          bad=$(git ls-files | grep -E '(^|/)(supabase\.json|key\.properties|\.env)$|\.(jks|keystore)$' || true)
+          if [ -n "$bad" ]; then echo "Secret files are tracked: $bad"; exit 1; fi
+          # Keys come from --dart-define-from-file; none may be hard-coded
+          # (a JWT or a Supabase secret key).
+          if git grep -nIE 'sb_secret_[A-Za-z0-9]|eyJ[A-Za-z0-9_-]{15,}[.]eyJ' -- lib web android ios; then
+            echo "A hard-coded Supabase key was found in app code."; exit 1
+          fi
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan pubspec.lock for known vulnerabilities (OSV)
+        run: |
+          curl -sSfL -o osv-scanner https://github.com/google/osv-scanner/releases/latest/download/osv-scanner_linux_amd64
+          chmod +x osv-scanner
+          ./osv-scanner scan source --lockfile=pubspec.lock

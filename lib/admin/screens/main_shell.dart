@@ -73,7 +73,7 @@ class _MainShellState extends State<MainShell> {
   /// Pages on the phone bottom bar; the rest live under "More".
   static const _phonePages = [AdminPages.dashboard, AdminPages.catalog, AdminPages.requests, AdminPages.shops];
 
-  static const _idleLimit = Duration(minutes: 30);
+  static const _idleLimit = AdminAuthService.idleLimit;
 
   int _currentIndex = 0;
   final RequestsFeed _feed = RequestsFeed()..start();
@@ -114,8 +114,13 @@ class _MainShellState extends State<MainShell> {
     super.dispose();
   }
 
-  bool _onKey(KeyEvent _) {
+  void _active() {
     _lastActivity = DateTime.now();
+    AdminAuthService.instance.touch();
+  }
+
+  bool _onKey(KeyEvent _) {
+    _active();
     return false;
   }
 
@@ -176,6 +181,16 @@ class _MainShellState extends State<MainShell> {
       case AdminPages.team:
         return const TeamScreen();
       case AdminPages.audit:
+        // The log holds personal data (old and new values): super admins only.
+        if (!AdminAuthService.instance.isSuperAdmin) {
+          return const AdminPage(
+            title: 'Audit Log',
+            body: AdminEmptyNote(
+              icon: Icons.lock_outline_rounded,
+              text: 'Only super admins can read the audit log.',
+            ),
+          );
+        }
         return AuditLogScreen(key: _auditKey);
     }
     return const SizedBox.shrink();
@@ -188,9 +203,9 @@ class _MainShellState extends State<MainShell> {
 
     final pages = Listener(
       behavior: HitTestBehavior.translucent,
-      onPointerDown: (_) => _lastActivity = DateTime.now(),
-      onPointerHover: (_) => _lastActivity = DateTime.now(),
-      onPointerSignal: (_) => _lastActivity = DateTime.now(),
+      onPointerDown: (_) => _active(),
+      onPointerHover: (_) => _active(),
+      onPointerSignal: (_) => _active(),
       child: IndexedStack(
         index: _currentIndex,
         children: [for (var i = 0; i < _items.length; i++) _page(i)],

@@ -7,6 +7,7 @@ import '../models/shop.dart';
 import 'database_helper.dart';
 import 'app_mode_service.dart';
 import 'insights_service.dart';
+import 'shop_auth_service.dart';
 import 'shop_directory_service.dart';
 
 /// Thrown when the online database cannot be reached (no internet, server
@@ -111,18 +112,18 @@ class RemoteCatalogService {
       try {
         // Finds main and extra barcodes, and counts the lookup (found /
         // missed) for the admin's coverage report. No sales data is sent.
-        final shopId = await ShopDirectoryService.instance.cloudIdFor(shop);
         final res = await client
-            .rpc('lookup_product', params: {'p_barcode': clean, 'p_shop_id': shopId})
+            .rpc('lookup_product', params: {
+              'p_token': ShopAuthService.instance.sessionToken,
+              'p_barcode': clean,
+            })
             .timeout(_timeout);
         row = res is Map ? res.cast<String, dynamic>() : null;
       } on PostgrestException catch (e) {
         if (e.message.contains('shop_blocked')) {
           throw ShopSuspendedException(ShopDirectoryService.instance.statusFor(shop)?.reason ?? '');
         }
-        if (e.code != 'PGRST202') rethrow;
-        // Older database without lookup_product(): plain table lookup.
-        row = await client.from('products').select().eq('barcode', clean).maybeSingle().timeout(_timeout);
+        rethrow;
       }
       if (row == null) return null;
 
@@ -166,49 +167,63 @@ class RemoteCatalogService {
       'kind': kind,
       'barcode': barcode.trim(),
       'name': name.trim(),
-      'brand': brand.trim().isEmpty ? 'General' : brand.trim(),
-      'category': category.trim().isEmpty ? 'Other' : category.trim(),
-      'unit_size': unitSize.trim().isEmpty ? 'Standard' : unitSize.trim(),
-      'shop_name': shop?.name ?? 'Shop Merchant',
-      'shop_phone': shop?.phone ?? '',
-      'shop_location': shop?.location ?? '',
+      'brand': brand.trim(),
+      'category': category.trim(),
+      'unit_size': unitSize.trim(),
       'notes': notes.trim(),
     };
 
     try {
-      final shopCloudId = await ShopDirectoryService.instance.cloudIdFor(shop);
-      if (shopCloudId != null) payload['shop_id'] = shopCloudId;
-      await _sendRequest(payload);
+      await _sendRequest(payload, shop);
       return RequestSubmitResult.sent;
     } on OnlineUnavailableException {
-      payload.remove('shop_id');
       await DatabaseHelper.instance.insertProductRequest({
         ...payload,
+        'brand': payload['brand'] == '' ? 'General' : payload['brand'],
+        'category': payload['category'] == '' ? 'Other' : payload['category'],
+        'unit_size': payload['unit_size'] == '' ? 'Standard' : payload['unit_size'],
+        'shop_name': shop?.name ?? '',
+        'shop_location': shop?.location ?? '',
         'shop_id': shop?.id,
       });
-    } on PostgrestException catch (e) {
-      // Row-level security refuses requests from suspended shops.
-      if (e.code == '42501') throw ShopSuspendedException(ShopDirectoryService.instance.statusFor(shop)?.reason ?? '');
-      rethrow;
     }
     return RequestSubmitResult.queuedOffline;
   }
 
-  Future<void> _sendRequest(Map<String, dynamic> payload) async {
+  /// Send a request through submit_product_request(): the server takes the
+  /// shop's name and location from the signed-in account. Not signed in
+  /// counts as offline (the request waits on the phone).
+  Future<void> _sendRequest(Map<String, dynamic> payload, Shop? shop) async {
+    final token = ShopAuthService.instance.sessionToken;
+    if (token == null) throw const OnlineUnavailableException('Not signed in');
     final client = _client();
+    dynamic res;
     try {
-      await client.from('product_requests').insert(payload).timeout(_timeout);
-    } on PostgrestException catch (e) {
-      // Older database without the `kind` column: plain missing-product
-      // requests still go through.
-      if (e.code == 'PGRST204' && payload['kind'] == 'new') {
-        await client.from('product_requests').insert({...payload}..remove('kind')).timeout(_timeout);
-        return;
-      }
+      res = await client.rpc('submit_product_request', params: {
+        'p_token': token,
+        'p_kind': payload['kind'] ?? 'new',
+        'p_barcode': payload['barcode'],
+        'p_name': payload['name'],
+        'p_brand': payload['brand'] ?? '',
+        'p_category': payload['category'] ?? '',
+        'p_unit_size': payload['unit_size'] ?? '',
+        'p_notes': payload['notes'] ?? '',
+      }).timeout(_timeout);
+    } on PostgrestException {
       rethrow;
     } catch (_) {
       throw const OnlineUnavailableException();
     }
+    if (res is Map && res['success'] == true) return;
+    final error = (res is Map ? res['error'] as String? : null) ?? 'The request could not be sent.';
+    if (res is Map && res['blocked'] == true) {
+      throw ShopSuspendedException(ShopDirectoryService.instance.statusFor(shop)?.reason ?? '');
+    }
+    if (res is Map && res['signed_out'] == true) {
+      await ShopAuthService.instance.handleSessionEnded(error);
+      throw const OnlineUnavailableException('Not signed in');
+    }
+    throw PostgrestException(message: error);
   }
 
   bool _syncing = false;
@@ -231,17 +246,14 @@ class RemoteCatalogService {
           'brand': row['brand'],
           'category': row['category'],
           'unit_size': row['unit_size'],
-          'shop_name': row['shop_name'] ?? shop?.name ?? 'Shop Merchant',
-          'shop_phone': shop?.phone ?? '',
-          'shop_location': shop?.location ?? '',
           'notes': row['notes'] ?? '',
         };
-        final shopCloudId = await ShopDirectoryService.instance.cloudIdFor(shop);
-        if (shopCloudId != null) payload['shop_id'] = shopCloudId;
         try {
-          await _sendRequest(payload);
+          await _sendRequest(payload, shop);
         } on OnlineUnavailableException {
-          break; // still offline — try again later
+          break; // still offline (or signed out) — try again later
+        } on ShopSuspendedException {
+          break;
         } on PostgrestException {
           continue; // rejected by the server — keep it locally, try next
         }
@@ -265,10 +277,10 @@ class RemoteCatalogService {
   /// answers. Returns an empty list if the shop isn't registered online yet.
   Future<List<ShopRequestStatus>> fetchMyRequests(Shop? shop) async {
     final client = _client();
-    final shopId = await ShopDirectoryService.instance.cloudIdFor(shop);
-    if (shopId == null) return const [];
+    final token = ShopAuthService.instance.sessionToken;
+    if (token == null) return const [];
     try {
-      final rows = await client.rpc('shop_requests', params: {'p_shop_id': shopId}).timeout(_timeout);
+      final rows = await client.rpc('shop_requests', params: {'p_token': token}).timeout(_timeout);
       return [for (final r in (rows as List)) ShopRequestStatus.fromMap((r as Map).cast<String, dynamic>())];
     } on PostgrestException {
       rethrow;

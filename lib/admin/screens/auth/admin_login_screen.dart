@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../services/admin_auth_service.dart';
+import '../../widgets/mfa_setup_dialog.dart';
 import '../../../theme/app_colors.dart';
 
-enum _Mode { signIn, invite, mfa }
+enum _Mode { signIn, invite, mfa, mfaSetup }
 
-/// Administrator sign-in: password, then a 2FA code for admins who enabled
-/// it. Invited admins create their account here too.
+/// Administrator sign-in: password, then a 2FA code (admins without an
+/// authenticator app add one first). Invited admins create their account
+/// here too.
 class AdminLoginScreen extends StatefulWidget {
   const AdminLoginScreen({super.key});
 
@@ -30,7 +32,11 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
   void initState() {
     super.initState();
     // A session restored after reload may still need its 2FA code.
-    _mode = _auth.needsMfa ? _Mode.mfa : _Mode.signIn;
+    _mode = _auth.needsMfa
+        ? _Mode.mfa
+        : _auth.needsMfaSetup
+            ? _Mode.mfaSetup
+            : _Mode.signIn;
     _info = _auth.signOutReason;
   }
 
@@ -63,6 +69,12 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
         outcome = await _auth.acceptInvite(email: _emailController.text, password: _passwordController.text);
       case _Mode.mfa:
         outcome = await _auth.verifyMfa(_codeController.text);
+      case _Mode.mfaSetup:
+        final added = await showDialog<bool>(
+            context: context, barrierDismissible: false, builder: (_) => const MfaSetupDialog());
+        outcome = added == true
+            ? await _auth.completeMfaSetup()
+            : const LoginOutcome(LoginStep.needsMfaSetup);
     }
     if (!mounted) return;
 
@@ -75,11 +87,14 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
           _mode = _Mode.mfa;
           _error = outcome.message;
           _codeController.clear();
+        case LoginStep.needsMfaSetup:
+          _mode = _Mode.mfaSetup;
+          _error = outcome.message;
         case LoginStep.checkEmail:
           _mode = _Mode.signIn;
           _info = outcome.message;
         case LoginStep.failed:
-          if (_mode == _Mode.mfa) _mode = _Mode.signIn;
+          if (_mode == _Mode.mfa || _mode == _Mode.mfaSetup) _mode = _Mode.signIn;
           _error = outcome.message;
       }
     });
@@ -123,6 +138,9 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
       _Mode.signIn => ('Sign in', 'Use your administrator account to manage the master catalog.'),
       _Mode.invite => ('Accept your invitation', 'Create the account for the email address you were invited with.'),
       _Mode.mfa => ('Two-factor verification', 'Enter the 6-digit code from your authenticator app.'),
+      _Mode.mfaSetup => ('Set up two-factor sign-in',
+          'Every administrator needs an authenticator app (Google Authenticator, Microsoft Authenticator, '
+              '1Password…). Add one now to continue.'),
     };
 
     return Column(
@@ -137,7 +155,9 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
               border: Border.all(color: AppColors.borderDefault),
             ),
             child: Icon(
-              _mode == _Mode.mfa ? Icons.verified_user_rounded : Icons.admin_panel_settings_rounded,
+              _mode == _Mode.mfa || _mode == _Mode.mfaSetup
+                  ? Icons.verified_user_rounded
+                  : Icons.admin_panel_settings_rounded,
               color: AppColors.emeraldPrimary, size: 32,
             ),
           ),
@@ -164,6 +184,12 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
               children: [
                 if (_mode == _Mode.mfa)
                   ..._mfaFields()
+                else if (_mode == _Mode.mfaSetup)
+                  Text(
+                    'Signed in as ${_auth.email ?? ''}',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 12, color: AppColors.textMuted),
+                  )
                 else
                   ..._passwordFields(),
                 if (_error != null) ...[
@@ -188,6 +214,7 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
                             _Mode.signIn => 'Sign In',
                             _Mode.invite => 'Create Account',
                             _Mode.mfa => 'Verify',
+                            _Mode.mfaSetup => 'Add Authenticator App',
                           }),
                   ),
                 ),
@@ -205,7 +232,7 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
               onPressed: () => _setMode(_Mode.signIn),
               child: const Text('Already have an account? Sign in'),
             ),
-          _Mode.mfa => TextButton(
+          _Mode.mfa || _Mode.mfaSetup => TextButton(
               onPressed: _isLoading ? null : _cancelMfa,
               child: const Text('Use a different account'),
             ),
@@ -235,7 +262,7 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
           autofillHints: [_mode == _Mode.invite ? AutofillHints.newPassword : AutofillHints.password],
           onSubmitted: (_) => _submit(),
           decoration: InputDecoration(
-            hintText: _mode == _Mode.invite ? 'At least 8 characters' : 'Enter your password',
+            hintText: _mode == _Mode.invite ? 'At least 12 characters' : 'Enter your password',
             prefixIcon: const Icon(Icons.lock_rounded, size: 20),
             suffixIcon: IconButton(
               tooltip: _obscure ? 'Show password' : 'Hide password',

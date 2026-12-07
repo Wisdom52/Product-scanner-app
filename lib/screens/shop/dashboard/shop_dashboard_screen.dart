@@ -7,6 +7,7 @@ import '../../../services/app_mode_service.dart';
 import '../../../services/database_helper.dart';
 import '../../../theme/app_colors.dart';
 import '../account/market_insights_sheet.dart';
+import '../account/security_screens.dart';
 import '../account/shop_dialogs.dart';
 import '../receipt_dialog.dart';
 import '../requests/shop_requests_sheet.dart';
@@ -256,6 +257,23 @@ class ShopDashboardScreenState extends State<ShopDashboardScreen> {
                   ChangePasswordDialog.show(context);
                 },
               ),
+              ListTile(
+                leading: const Icon(Icons.devices_rounded, color: AppColors.textPrimary),
+                title: const Text('Signed-in Devices', style: TextStyle(fontWeight: FontWeight.w600)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  SignedInDevicesSheet.show(context);
+                },
+              ),
+              if (ShopAuthService.instance.keptSignedIn)
+                ListTile(
+                  leading: const Icon(Icons.pin_outlined, color: AppColors.textPrimary),
+                  title: const Text('Change App PIN', style: TextStyle(fontWeight: FontWeight.w600)),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    SetPinScreen.showChange(context);
+                  },
+                ),
               ListTile(
                 leading: const Icon(Icons.logout_rounded, color: AppColors.error),
                 title: const Text('Sign Out', style: TextStyle(color: AppColors.error, fontWeight: FontWeight.w700)),
