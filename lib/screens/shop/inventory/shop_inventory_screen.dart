@@ -9,6 +9,7 @@ import '../../../widgets/category_pill.dart';
 import '../../../widgets/empty_state.dart';
 import '../scanner/shop_barcode_scanner_modal.dart';
 import '../requests/report_product_issue_dialog.dart';
+import 'store_items_sheet.dart';
 
 /// Shop Inventory Management screen for shop owners.
 /// Displays products stocked in this shop, real-time stock levels,
@@ -593,6 +594,22 @@ class ShopInventoryScreenState extends State<ShopInventoryScreen> {
     }
   }
 
+  Future<void> _openStoreItems() => StoreItemsSheet.show(context, shop: widget.shop, onChanged: refreshInventory);
+
+  Future<void> _storeItemAction(ShopItem item, String action) async {
+    final product = await DatabaseHelper.instance.getProductByBarcode(item.barcode);
+    if (product == null || !mounted) return;
+    switch (action) {
+      case 'edit_store':
+        if (await StoreItemFormSheet.show(context, shop: widget.shop, existing: product) != null) refreshInventory();
+      case 'delete_store':
+        if (await confirmDeleteStoreItem(context, product.name)) {
+          await DatabaseHelper.instance.deleteStoreItem(product.barcode);
+          refreshInventory();
+        }
+    }
+  }
+
   Future<void> exportInventory() async {
     try {
       final file = await ExportService.instance.exportShopInventoryToCsv(widget.shop.id!, widget.shop.name);
@@ -626,6 +643,11 @@ class ShopInventoryScreenState extends State<ShopInventoryScreen> {
                 ],
               ),
               actions: [
+                IconButton(
+                  tooltip: 'Store items (loose & unbranded goods)',
+                  icon: const Icon(Icons.qr_code_2_rounded, color: AppColors.emeraldPrimary),
+                  onPressed: _openStoreItems,
+                ),
                 IconButton(
                   tooltip: 'Export CSV',
                   icon: const Icon(Icons.file_download_outlined, color: AppColors.secondary),
@@ -717,6 +739,7 @@ class ShopInventoryScreenState extends State<ShopInventoryScreen> {
                 _buildStatusFilterPill('In Stock', 'in_stock'),
                 _buildStatusFilterPill('Low Stock Alert', 'low_stock', isWarning: true),
                 _buildStatusFilterPill('Out of Stock', 'out_of_stock', isAlert: true),
+                _buildStatusFilterPill('Store Items', 'store_items'),
               ],
             ),
           ),
@@ -756,9 +779,16 @@ class ShopInventoryScreenState extends State<ShopInventoryScreen> {
                         child: EmptyStateWidget(
                           icon: Icons.inventory_2_outlined,
                           title: 'No inventory items found',
-                          description: _searchController.text.isNotEmpty
-                              ? 'No items match your search or filter.'
-                              : 'Tap "+ Add via Barcode" to reference items from the central master database.',
+                          description: _stockFilter == 'store_items' && _searchController.text.isEmpty
+                              ? 'Give loose or unbranded goods (sugar, beans, flour, farm produce) their own code to '
+                                  'track stock and sales. At the till, add them from "Browse stock".'
+                              : _searchController.text.isNotEmpty
+                                  ? 'No items match your search or filter.'
+                                  : 'Tap "Scan to Restock" to add items from the catalog, or create a store item '
+                                      'for loose goods.',
+                          actionLabel: _stockFilter == 'store_items' ? 'New Store Item' : null,
+                          actionIcon: Icons.add_rounded,
+                          onAction: _stockFilter == 'store_items' ? _openStoreItems : null,
                         ),
                       )
                     : ListView.separated(
@@ -858,6 +888,25 @@ class ShopInventoryScreenState extends State<ShopInventoryScreen> {
                   style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppColors.secondary),
                 ),
               ),
+              if (item.isStoreItem) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: AppColors.shopBgLight,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.qr_code_2_rounded, size: 10, color: AppColors.emeraldPrimary),
+                      SizedBox(width: 3),
+                      Text('STORE CODE',
+                          style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: AppColors.emeraldPrimary)),
+                    ],
+                  ),
+                ),
+              ],
               if (item.hasActiveDiscount) ...[
                 const SizedBox(width: 6),
                 Container(
@@ -986,6 +1035,8 @@ class ShopInventoryScreenState extends State<ShopInventoryScreen> {
                     _confirmRemoveItem(item);
                   } else if (val == 'report') {
                     ReportProductIssueDialog.show(context, item: item, shop: widget.shop);
+                  } else {
+                    _storeItemAction(item, val);
                   }
                 },
                 itemBuilder: (ctx) => [
@@ -1009,16 +1060,28 @@ class ShopInventoryScreenState extends State<ShopInventoryScreen> {
                       ],
                     ),
                   ),
-                  const PopupMenuItem(
-                    value: 'report',
-                    child: Row(
-                      children: [
-                        Icon(Icons.flag_outlined, size: 16, color: AppColors.secondary),
-                        SizedBox(width: 8),
-                        Text('Report Wrong Details'),
-                      ],
+                  if (item.isStoreItem)
+                    const PopupMenuItem(
+                      value: 'edit_store',
+                      child: Row(
+                        children: [
+                          Icon(Icons.edit_outlined, size: 16, color: AppColors.secondary),
+                          SizedBox(width: 8),
+                          Text('Edit Item Details'),
+                        ],
+                      ),
+                    )
+                  else
+                    const PopupMenuItem(
+                      value: 'report',
+                      child: Row(
+                        children: [
+                          Icon(Icons.flag_outlined, size: 16, color: AppColors.secondary),
+                          SizedBox(width: 8),
+                          Text('Report Wrong Details'),
+                        ],
+                      ),
                     ),
-                  ),
                   const PopupMenuItem(
                     value: 'remove',
                     child: Row(
@@ -1029,6 +1092,17 @@ class ShopInventoryScreenState extends State<ShopInventoryScreen> {
                       ],
                     ),
                   ),
+                  if (item.isStoreItem)
+                    const PopupMenuItem(
+                      value: 'delete_store',
+                      child: Row(
+                        children: [
+                          Icon(Icons.delete_forever_outlined, size: 16, color: AppColors.error),
+                          SizedBox(width: 8),
+                          Text('Delete Store Item', style: TextStyle(color: AppColors.error)),
+                        ],
+                      ),
+                    ),
                 ],
               ),
             ],

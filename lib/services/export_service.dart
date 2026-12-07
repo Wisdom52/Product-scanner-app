@@ -118,7 +118,7 @@ class ExportService {
 
   /// Export a Shop's sales transaction log to CSV
   Future<XFile> exportShopSalesToCsv(int shopId, String shopName) async {
-    final sales = await DatabaseHelper.instance.getShopSales(shopId, limit: 200);
+    final sales = await DatabaseHelper.instance.getShopSales(shopId, limit: null); // every sale
 
     final List<List<dynamic>> rows = [];
     rows.add([
@@ -194,6 +194,35 @@ class ExportService {
     final csvContent = const ListToCsvConverter().convert(rows);
     final timestamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
     return _saveText('Shops_Directory_$timestamp.csv', csvContent, mimeType: 'text/csv');
+  }
+
+  /// Market insights product table (already anonymised by the server: every
+  /// row combines at least 10 consenting shops).
+  Future<XFile> exportInsightsToCsv(Map<String, dynamic> report) async {
+    String pct(dynamic v) => v == null ? '' : ((v as num) * 100).toStringAsFixed(1);
+    final rows = <List<dynamic>>[
+      ['StockPulse market insights', 'Weeks ${report['from']} to ${report['to']}', 'County: ${report['county'] ?? 'All Kenya'}'],
+      ['Each row combines at least ${report['min_shops']} shops that agreed to share anonymous totals.'],
+      [],
+      [
+        'Barcode', 'Product', 'Brand', 'Category', 'Size', 'Shops stocking', 'Shops selling',
+        'Distribution %', 'Units sold', 'Sales value', 'Median price', 'P10 price', 'P90 price',
+        'Units on offer %', 'Days out of stock %', 'Days low stock %',
+      ],
+    ];
+    for (final raw in (report['products'] as List? ?? const [])) {
+      final p = (raw as Map).cast<String, dynamic>();
+      rows.add([
+        p['barcode'], p['name'] ?? '', p['brand'] ?? '', p['category'] ?? '', p['unit_size'] ?? '',
+        p['shops'] ?? 0, p['selling_shops'] ?? 0, pct(p['distribution']), p['units'] ?? 0, p['revenue'] ?? 0,
+        p['median_price'] ?? '', p['p10_price'] ?? '', p['p90_price'] ?? '',
+        pct(p['promo_share']), pct(p['out_of_stock']), pct(p['low_stock']),
+      ]);
+    }
+    final csvContent = const ListToCsvConverter().convert(rows);
+    final county = ('${report['county'] ?? 'Kenya'}').replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_');
+    final timestamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
+    return _saveText('Market_Insights_${county}_$timestamp.csv', csvContent, mimeType: 'text/csv');
   }
 
   /// Persist [content] as a file. On mobile it is written to the app

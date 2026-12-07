@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
-import '../../services/app_mode_service.dart';
 import '../../theme/app_colors.dart';
-import '../shop/account/shop_dialogs.dart';
 import 'shop_login_screen.dart';
+import 'shop_register_screen.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Landing / Portal Gateway — the first screen the user sees
@@ -136,11 +135,12 @@ class AuthGatewayScreen extends StatelessWidget {
                         width: double.infinity,
                         height: 54,
                         child: OutlinedButton(
-                          onPressed: () async {
-                            final created = await CreateShopDialog.show(context);
-                            if (created != null && context.mounted) {
-                              AppModeService.instance.loginAsShop(created);
-                            }
+                          onPressed: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const ShopRegisterScreen(),
+                              ),
+                            );
                           },
                           style: OutlinedButton.styleFrom(
                             backgroundColor: Colors.white.withValues(alpha: 0.12),

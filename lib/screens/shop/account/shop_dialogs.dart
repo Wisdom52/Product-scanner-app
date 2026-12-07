@@ -1,313 +1,9 @@
 import 'package:flutter/material.dart';
-import '../../../config/supabase_config.dart';
 import '../../../models/shop.dart';
 import '../../../services/app_mode_service.dart';
-import '../../../services/shop_directory_service.dart';
+import '../../../services/password_policy.dart';
+import '../../../services/shop_auth_service.dart';
 import '../../../theme/app_colors.dart';
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Create Main Shop Account Dialog
-// ─────────────────────────────────────────────────────────────────────────────
-
-/// Dialog to register a brand new main shop account.
-/// Branches are set up subsequently from the shop profile area.
-class CreateShopDialog extends StatefulWidget {
-  const CreateShopDialog({super.key});
-
-  static Future<Shop?> show(BuildContext context) {
-    return showDialog<Shop>(
-      context: context,
-      barrierDismissible: true,
-      builder: (ctx) => const CreateShopDialog(),
-    );
-  }
-
-  @override
-  State<CreateShopDialog> createState() => _CreateShopDialogState();
-}
-
-class _CreateShopDialogState extends State<CreateShopDialog> {
-  final _formKey = GlobalKey<FormState>();
-  final _nameController = TextEditingController();
-  final _ownerController = TextEditingController();
-  final _phoneController = TextEditingController();
-  final _locationController = TextEditingController();
-  final _passwordController = TextEditingController(text: '1234');
-  bool _obscurePassword = true;
-
-  String _selectedCurrency = 'KES';
-  bool _isSubmitting = false;
-
-  final List<String> _currencies = ['KES', 'USD', 'EUR', 'UGX', 'TZS', 'RWF', 'GBP'];
-
-  @override
-  void dispose() {
-    _nameController.dispose();
-    _ownerController.dispose();
-    _phoneController.dispose();
-    _locationController.dispose();
-    _passwordController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) return;
-
-    setState(() => _isSubmitting = true);
-
-    if (!SupabaseConfig.isReady) {
-      setState(() => _isSubmitting = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Internet connection required to create and register shop account with the central server.'),
-          backgroundColor: AppColors.error,
-        ),
-      );
-      return;
-    }
-
-    try {
-      final regResult = await ShopDirectoryService.instance.registerOnline(
-        name: _nameController.text.trim(),
-        ownerName: _ownerController.text.trim(),
-        phone: _phoneController.text.trim(),
-        location: _locationController.text.trim(),
-        currency: _selectedCurrency,
-        password: _passwordController.text.trim(),
-      );
-
-      if (regResult['success'] != true) {
-        if (mounted) {
-          setState(() => _isSubmitting = false);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(regResult['error']?.toString() ?? 'Failed to register shop online'),
-              backgroundColor: AppColors.error,
-            ),
-          );
-        }
-        return;
-      }
-
-      final cloudId = regResult['cloud_id'] as String?;
-
-      final shop = await AppModeService.instance.signUpShop(
-        name: _nameController.text.trim(),
-        ownerName: _ownerController.text.trim(),
-        phone: _phoneController.text.trim(),
-        location: _locationController.text.trim(),
-        currency: _selectedCurrency,
-        cloudId: cloudId,
-      );
-
-      if (mounted) {
-        Navigator.pop(context, shop);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Shop "${shop.name}" registered successfully on cloud!'),
-            backgroundColor: AppColors.tagGreenText,
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _isSubmitting = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to create shop: $e'), backgroundColor: AppColors.error),
-        );
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-      child: Container(
-        padding: const EdgeInsets.all(20),
-        constraints: const BoxConstraints(maxWidth: 450),
-        child: SingleChildScrollView(
-          child: Form(
-            key: _formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: AppColors.tagVioletBg,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Icon(Icons.storefront_rounded, color: AppColors.secondary, size: 22),
-                    ),
-                    const SizedBox(width: 12),
-                    const Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Open Main Shop Account',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                              color: AppColors.textPrimary,
-                            ),
-                          ),
-                          Text(
-                            'Set up your main store profile',
-                            style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 20),
-
-                // Shop Name
-                const Text('Main Shop Name *', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 6),
-                TextFormField(
-                  controller: _nameController,
-                  decoration: const InputDecoration(
-                    hintText: 'e.g. Sunrise Mini Mart',
-                    prefixIcon: Icon(Icons.business_outlined, size: 20),
-                  ),
-                  validator: (v) => (v == null || v.trim().isEmpty) ? 'Please enter a shop name' : null,
-                ),
-                const SizedBox(height: 14),
-
-                // Owner Name
-                const Text('Owner / Merchant Name *', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 6),
-                TextFormField(
-                  controller: _ownerController,
-                  decoration: const InputDecoration(
-                    hintText: 'e.g. Grace Wanjiku',
-                    prefixIcon: Icon(Icons.person_outline, size: 20),
-                  ),
-                  validator: (v) => (v == null || v.trim().isEmpty) ? 'Please enter the owner name' : null,
-                ),
-                const SizedBox(height: 14),
-
-                // Phone
-                const Text('Phone / M-Pesa Contact', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 6),
-                TextFormField(
-                  controller: _phoneController,
-                  keyboardType: TextInputType.phone,
-                  decoration: const InputDecoration(
-                    hintText: 'e.g. +254 712 345 678',
-                    prefixIcon: Icon(Icons.phone_outlined, size: 20),
-                  ),
-                ),
-                const SizedBox(height: 14),
-
-                // Password
-                const Text('Password / PIN *', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 6),
-                TextFormField(
-                  controller: _passwordController,
-                  obscureText: _obscurePassword,
-                  decoration: InputDecoration(
-                    hintText: 'Enter shop password or PIN',
-                    prefixIcon: const Icon(Icons.lock_outline, size: 20),
-                    suffixIcon: IconButton(
-                      icon: Icon(_obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18),
-                      onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
-                    ),
-                  ),
-                  validator: (v) => (v == null || v.trim().length < 4) ? 'Password must be at least 4 characters' : null,
-                ),
-                const SizedBox(height: 14),
-
-                // Location & Currency Row
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      flex: 2,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('Location / Town', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                          const SizedBox(height: 6),
-                          TextFormField(
-                            controller: _locationController,
-                            decoration: const InputDecoration(
-                              hintText: 'e.g. Westlands, Nairobi',
-                              prefixIcon: Icon(Icons.location_on_outlined, size: 20),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('Currency', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                          const SizedBox(height: 6),
-                          DropdownButtonFormField<String>(
-                            initialValue: _selectedCurrency,
-                            items: _currencies.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
-                            onChanged: (val) => setState(() => _selectedCurrency = val ?? 'KES'),
-                            decoration: const InputDecoration(
-                              contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 24),
-
-                // Actions
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextButton(
-                        onPressed: () => Navigator.pop(context),
-                        child: const Text('Cancel', style: TextStyle(color: AppColors.textSecondary)),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      flex: 2,
-                      child: ElevatedButton(
-                        onPressed: _isSubmitting ? null : _submit,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.secondary,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        ),
-                        child: _isSubmitting
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                              )
-                            : const Text('Create Main Shop', style: TextStyle(fontWeight: FontWeight.w700)),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Create Branch Dialog (Set up branches from profile area)
@@ -637,7 +333,9 @@ class _EditShopDialogState extends State<EditShopDialog> {
         content: Text(
           isBranch
               ? 'Permanently delete branch "${widget.shop.name}" and its inventory?\n\nThis action cannot be undone.'
-              : 'Permanently delete "${widget.shop.name}", all its branches, inventory, and sales data?\n\nThis action cannot be undone.',
+              : 'Permanently delete "${widget.shop.name}", all its branches, inventory, and sales data?\n\n'
+                  'Your online shop account and login are closed too. This needs an internet connection '
+                  'and cannot be undone.',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
@@ -656,6 +354,17 @@ class _EditShopDialogState extends State<EditShopDialog> {
         if (isBranch) {
           await AppModeService.instance.deleteBranch(widget.shop.id!);
         } else {
+          // Close the online account first, so the login doesn't outlive the shop.
+          final error = await ShopAuthService.instance.closeAccount();
+          if (error != null) {
+            if (mounted) {
+              setState(() => _isDeleting = false);
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(error), backgroundColor: AppColors.error),
+              );
+            }
+            return;
+          }
           await AppModeService.instance.deleteShop(widget.shop.id!);
         }
         if (mounted) Navigator.pop(context, null);
@@ -761,15 +470,18 @@ class _EditShopDialogState extends State<EditShopDialog> {
                 ),
                 const SizedBox(height: 14),
 
-                // Phone
-                const Text('Phone Number', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                // Phone (for the main shop this is the login number)
+                Text(isBranch ? 'Phone Number' : 'Login Phone Number',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 6),
                 TextFormField(
                   controller: _phoneController,
                   keyboardType: TextInputType.phone,
-                  decoration: const InputDecoration(
+                  readOnly: !isBranch,
+                  decoration: InputDecoration(
                     hintText: 'e.g. +254 712 345 678',
-                    prefixIcon: Icon(Icons.phone_outlined, size: 20),
+                    prefixIcon: const Icon(Icons.phone_outlined, size: 20),
+                    helperText: isBranch ? null : 'You log in with this number. Contact support to change it.',
                   ),
                 ),
                 const SizedBox(height: 14),
@@ -1283,6 +995,133 @@ class SwitchShopSheet extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Change Password Dialog
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Change the shop owner's login password (needs internet). Other phones
+/// signed in to the shop are signed out.
+class ChangePasswordDialog extends StatefulWidget {
+  const ChangePasswordDialog({super.key});
+
+  static Future<void> show(BuildContext context) =>
+      showDialog<void>(context: context, builder: (_) => const ChangePasswordDialog());
+
+  @override
+  State<ChangePasswordDialog> createState() => _ChangePasswordDialogState();
+}
+
+class _ChangePasswordDialogState extends State<ChangePasswordDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _current = TextEditingController();
+  final _new = TextEditingController();
+  final _confirm = TextEditingController();
+  bool _saving = false;
+  bool _obscure = true;
+  String? _error;
+
+  @override
+  void dispose() {
+    _current.dispose();
+    _new.dispose();
+    _confirm.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    final error = await ShopAuthService.instance.changePassword(_current.text, _new.text);
+    if (!mounted) return;
+    if (error != null) {
+      setState(() {
+        _saving = false;
+        _error = error;
+      });
+      return;
+    }
+    Navigator.pop(context);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Password changed.'), backgroundColor: AppColors.tagGreenText),
+    );
+  }
+
+  InputDecoration _decoration(String label) => InputDecoration(
+        labelText: label,
+        prefixIcon: const Icon(Icons.lock_outline, size: 20),
+        suffixIcon: IconButton(
+          icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18),
+          onPressed: () => setState(() => _obscure = !_obscure),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Change Password', style: TextStyle(fontWeight: FontWeight.w800)),
+      content: SizedBox(
+        width: 360,
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text(_error!, style: const TextStyle(color: AppColors.error, fontWeight: FontWeight.w600)),
+                ),
+              TextFormField(
+                controller: _current,
+                obscureText: _obscure,
+                decoration: _decoration('Current password'),
+                validator: (v) => (v == null || v.isEmpty) ? 'Enter your current password' : null,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _new,
+                obscureText: _obscure,
+                decoration: _decoration('New password'),
+                validator: (v) {
+                  final shop = AppModeService.instance.currentMainShop;
+                  if (v != null && v == _current.text) return 'Choose a different password';
+                  return PasswordPolicy.validate(v, phone: shop?.phone ?? '', shopName: shop?.name ?? '');
+                },
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _confirm,
+                obscureText: _obscure,
+                decoration: _decoration('Confirm new password'),
+                validator: (v) => v != _new.text ? "Passwords don't match" : null,
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'At least 8 characters with letters and numbers; not a common password, your phone '
+                'number or shop name. Other phones logged in to this shop will be signed out.',
+                style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('Cancel')),
+        ElevatedButton(
+          onPressed: _saving ? null : _save,
+          style: ElevatedButton.styleFrom(backgroundColor: AppColors.secondary, foregroundColor: Colors.white),
+          child: _saving
+              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+              : const Text('Save'),
+        ),
+      ],
     );
   }
 }

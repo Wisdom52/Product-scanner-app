@@ -7,6 +7,7 @@ import '../widgets/admin_ui.dart';
 import 'audit/audit_log_screen.dart';
 import 'dashboard/dashboard_screen.dart';
 import 'export/export_screen.dart';
+import 'insights/insights_screen.dart';
 import 'products/products_screen.dart';
 import 'quality/data_quality_screen.dart';
 import 'reports/reports_screen.dart';
@@ -22,9 +23,10 @@ class AdminPages {
   static const requests = 3;
   static const shops = 4;
   static const reports = 5;
-  static const backup = 6;
-  static const team = 7;
-  static const audit = 8;
+  static const insights = 6;
+  static const backup = 7;
+  static const team = 8;
+  static const audit = 9;
 }
 
 class _NavItem {
@@ -56,6 +58,7 @@ class _MainShellState extends State<MainShell> {
     _NavItem(Icons.inbox_outlined, Icons.inbox_rounded, 'Requests'),
     _NavItem(Icons.storefront_outlined, Icons.storefront_rounded, 'Shops'),
     _NavItem(Icons.insights_outlined, Icons.insights_rounded, 'Reports'),
+    _NavItem(Icons.query_stats_rounded, Icons.query_stats_rounded, 'Market Insights'),
     _NavItem(Icons.cloud_sync_outlined, Icons.cloud_sync_rounded, 'Backup & Data'),
     _NavItem(Icons.shield_outlined, Icons.shield_rounded, 'Team & Security'),
     _NavItem(Icons.history_rounded, Icons.history_rounded, 'Audit Log'),
@@ -63,8 +66,8 @@ class _MainShellState extends State<MainShell> {
 
   /// Sidebar sections: (title, first index, last index).
   static const _sections = [
-    ('WORKSPACE', 0, 6),
-    ('ADMINISTRATION', 7, 8),
+    ('WORKSPACE', 0, 7),
+    ('ADMINISTRATION', 8, 9),
   ];
 
   /// Pages on the phone bottom bar; the rest live under "More".
@@ -80,6 +83,7 @@ class _MainShellState extends State<MainShell> {
   final GlobalKey<AdminShopsScreenState> _shopsKey = GlobalKey();
   final GlobalKey<DataQualityScreenState> _qualityKey = GlobalKey();
   final GlobalKey<ReportsScreenState> _reportsKey = GlobalKey();
+  final GlobalKey<InsightsScreenState> _insightsKey = GlobalKey();
   final GlobalKey<AuditLogScreenState> _auditKey = GlobalKey();
 
   /// Pages are built the first time they are opened.
@@ -138,6 +142,8 @@ class _MainShellState extends State<MainShell> {
         _shopsKey.currentState?.refreshShops();
       case AdminPages.reports:
         _reportsKey.currentState?.refresh();
+      case AdminPages.insights:
+        _insightsKey.currentState?.refresh();
       case AdminPages.audit:
         _auditKey.currentState?.refresh();
     }
@@ -163,6 +169,8 @@ class _MainShellState extends State<MainShell> {
         return AdminShopsScreen(key: _shopsKey);
       case AdminPages.reports:
         return ReportsScreen(key: _reportsKey, onNavigateTab: _onTabTapped);
+      case AdminPages.insights:
+        return InsightsScreen(key: _insightsKey);
       case AdminPages.backup:
         return const ExportScreen();
       case AdminPages.team:

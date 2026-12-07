@@ -107,13 +107,25 @@ crash_log_*.txt
 # Supabase credentials (see supabase.json.example)
 supabase.json
 
-# Local environment / secrets
-.env
-.env.*
-*.keystore
-*.jks
-key.properties
-
 # Supabase CLI local state
 supabase/.temp/
 supabase/.branches/
+
+# Desktop build intermediates
+**/windows/flutter/ephemeral/
+**/linux/flutter/ephemeral/
+**/macos/Flutter/ephemeral/
+**/android/app/.cxx/
+**/android/.kotlin/
+.fvm/
+
+# Local SQLite databases (app data, test runs)
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Claude Code local settings
+.claude/settings.local.json

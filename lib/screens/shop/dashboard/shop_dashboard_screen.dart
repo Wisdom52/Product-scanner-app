@@ -6,9 +6,12 @@ import '../../../models/shop_item.dart';
 import '../../../services/app_mode_service.dart';
 import '../../../services/database_helper.dart';
 import '../../../theme/app_colors.dart';
+import '../account/market_insights_sheet.dart';
 import '../account/shop_dialogs.dart';
 import '../receipt_dialog.dart';
 import '../requests/shop_requests_sheet.dart';
+import '../../../services/insights_service.dart';
+import '../../../services/shop_auth_service.dart';
 import '../../../services/shop_directory_service.dart';
 import '../../../services/remote_catalog_service.dart';
 
@@ -34,6 +37,7 @@ class ShopDashboardScreenState extends State<ShopDashboardScreen> {
   Map<String, dynamic> _metrics = {};
   List<ShopItem> _lowStock = [];
   List<Sale> _recentSales = [];
+  List<double> _last7Days = List.filled(7, 0.0);
   bool _isLoading = true;
 
   @override
@@ -48,9 +52,11 @@ class ShopDashboardScreenState extends State<ShopDashboardScreen> {
       final m = await DatabaseHelper.instance.getShopMetrics(widget.shop.id!);
       final l = await DatabaseHelper.instance.getLowStockItems(widget.shop.id!, limit: 5);
       final s = await DatabaseHelper.instance.getShopSales(widget.shop.id!, limit: 5);
+      final d = await DatabaseHelper.instance.getDailyRevenue(widget.shop.id!, days: 7);
       if (mounted) {
         setState(() {
           _metrics = m;
+          _last7Days = d;
           _lowStock = l;
           _recentSales = s;
           _isLoading = false;
@@ -92,7 +98,7 @@ class ShopDashboardScreenState extends State<ShopDashboardScreen> {
         ],
       ),
     );
-    if (ok == true) AppModeService.instance.signOut();
+    if (ok == true) await ShopAuthService.instance.signOut();
   }
 
   /// Shown when the StockPulse admin suspended or deactivated this shop.
@@ -144,11 +150,15 @@ class ShopDashboardScreenState extends State<ShopDashboardScreen> {
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.white,
+      // Let the sheet grow to fit its items (up to 90% of the screen) and
+      // scroll on short screens, instead of overflowing.
+      isScrollControlled: true,
+      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.9),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (ctx) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.symmetric(vertical: 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -215,12 +225,35 @@ class ShopDashboardScreenState extends State<ShopDashboardScreen> {
                   },
                 ),
               ),
+              ListenableBuilder(
+                listenable: InsightsService.instance,
+                builder: (_, __) => ListTile(
+                  leading: const Icon(Icons.insights_rounded, color: AppColors.emeraldPrimary),
+                  title: const Text('Market Insights', style: TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: Text(
+                    InsightsService.instance.consent ? 'Sharing anonymous totals' : 'Off',
+                    style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                  ),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    MarketInsightsSheet.show(context);
+                  },
+                ),
+              ),
               ListTile(
                 leading: const Icon(Icons.settings_outlined, color: AppColors.textPrimary),
                 title: const Text('Shop Settings & Profile', style: TextStyle(fontWeight: FontWeight.w600)),
                 onTap: () {
                   Navigator.pop(ctx);
                   widget.onEditShop?.call();
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.lock_reset_rounded, color: AppColors.textPrimary),
+                title: const Text('Change Password', style: TextStyle(fontWeight: FontWeight.w600)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  ChangePasswordDialog.show(context);
                 },
               ),
               ListTile(
@@ -242,6 +275,7 @@ class ShopDashboardScreenState extends State<ShopDashboardScreen> {
   Widget build(BuildContext context) {
     final cur = widget.shop.currency;
     final revenue = (_metrics['today_revenue'] as num?)?.toDouble() ?? 0.0;
+    final yesterdayRevenue = (_metrics['yesterday_revenue'] as num?)?.toDouble() ?? 0.0;
     final profit = (_metrics['today_profit'] as num?)?.toDouble() ?? 0.0;
     final orders = (_metrics['today_orders'] as num?)?.toInt() ?? 0;
     final avgBasket = orders > 0 ? (revenue / orders) : 0.0;
@@ -611,28 +645,7 @@ class ShopDashboardScreenState extends State<ShopDashboardScreen> {
                                   color: AppColors.textSecondary,
                                 ),
                               ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFEFF4FF),
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                                child: const Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(Icons.trending_up_rounded, size: 14, color: Color(0xFF007952)),
-                                    SizedBox(width: 4),
-                                    Text(
-                                      '+14.2%',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w700,
-                                        color: Color(0xFF007952),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
+                              _changeBadge(revenue, yesterdayRevenue),
                             ],
                           ),
                           const SizedBox(height: 8),
@@ -662,22 +675,14 @@ class ShopDashboardScreenState extends State<ShopDashboardScreen> {
                           ),
                           const SizedBox(height: 14),
                           // Sparkline Graphic
+                          // Last 7 days' revenue (today highlighted).
                           Row(
                             crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
-                              _sparkBar(0.35, false),
-                              const SizedBox(width: 6),
-                              _sparkBar(0.50, false),
-                              const SizedBox(width: 6),
-                              _sparkBar(0.40, false),
-                              const SizedBox(width: 6),
-                              _sparkBar(0.75, false),
-                              const SizedBox(width: 6),
-                              _sparkBar(0.60, false),
-                              const SizedBox(width: 6),
-                              _sparkBar(0.85, false),
-                              const SizedBox(width: 6),
-                              _sparkBar(1.00, true),
+                              for (var i = 0; i < _last7Days.length; i++) ...[
+                                if (i > 0) const SizedBox(width: 6),
+                                _sparkBar(_sparkFraction(i), i == _last7Days.length - 1),
+                              ],
                             ],
                           ),
                         ],
@@ -1069,6 +1074,44 @@ class ShopDashboardScreenState extends State<ShopDashboardScreen> {
                 ),
               ),
             ),
+    );
+  }
+
+  /// Bar height for day [i] relative to the best of the last 7 days (a thin
+  /// bar for days without sales).
+  double _sparkFraction(int i) {
+    final best = _last7Days.fold<double>(0.0, (m, v) => v > m ? v : m);
+    if (best <= 0) return 0.06;
+    return (_last7Days[i] / best).clamp(0.06, 1.0);
+  }
+
+  /// Today's revenue compared with yesterday's; hidden when there were no
+  /// sales yesterday to compare with.
+  Widget _changeBadge(double today, double yesterday) {
+    if (yesterday <= 0) return const SizedBox.shrink();
+    final pct = (today - yesterday) / yesterday * 100;
+    final up = pct >= 0;
+    final color = up ? const Color(0xFF007952) : AppColors.error;
+    return Tooltip(
+      message: 'Compared with yesterday',
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: up ? const Color(0xFFEFF4FF) : AppColors.errorBg,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(up ? Icons.trending_up_rounded : Icons.trending_down_rounded, size: 14, color: color),
+            const SizedBox(width: 4),
+            Text(
+              '${up ? '+' : ''}${pct.toStringAsFixed(1)}% vs yesterday',
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

@@ -15,7 +15,7 @@ Styled with the **StockPulse Design System** (Deep Emerald `#0F766E`, Mint Accen
 
 The two roles ship as **separate apps** built from the same codebase:
 - **Administrator** — a **web app** (`lib/main_admin.dart`, code under `lib/admin/`) with Supabase email/password login. It is not reachable from the mobile app.
-- **Shop Owner** — the **mobile app** (`lib/main.dart`) with shop account selection and PIN/email login via the Shop Portal. It contains no admin screens or admin login.
+- **Shop Owner** — the **mobile app** (`lib/main.dart`). Owners register a Duka and log in with their **phone number and password**, checked by the Supabase database (passwords are stored only as bcrypt hashes). After the first login the shop also opens offline. It contains no admin screens or admin login.
 
 > 🌐 **Online + offline, connected through Supabase.**
 > - Each shop keeps the products it uses in **SQLite on the phone**, so daily scanning works with no internet.
@@ -72,6 +72,12 @@ The Shop Owner interface is structured around 4 dedicated operational tabs:
   - **Edit Restock Quantity**: Adaptable scrollable dialog with `+ Add Restock` and `Set Total Stock` modes, custom numeric input, projected stock preview, and keyboard overflow prevention.
   - **Remove from Shop**: Remove product from shop inventory without deleting master catalog data.
 - **Inventory CSV Export**: Generate and share CSV inventory reports.
+- **Store Items (own codes)** for loose and unbranded goods: sugar or beans weighed out from a sack, flour, cooking oil, farm produce (`StoreItemsSheet`, the barcode icon in the Inventory header):
+  - Each item gets an automatically **generated 13-digit code** in the GS1 in-store range (starts with `20`, valid check digit). Manufacturers never use this range, so it can't clash with a real barcode. The code is for **tracking**: no labels are printed and the items are not scanned.
+  - Choose the **selling unit** (1 kg, ½ kg, ¼ kg, 1 litre, gorogoro, piece, bunch… or your own). Stock is counted in that unit: a 50 kg sack sold per ½ kg is 100 units.
+  - At the till the cashier adds the item to the cart from **Browse Stock**. Stock, low-stock alerts, offers, sales and analytics then work as for catalog products. A "Store Items" filter lists them in Inventory.
+  - **Edit** name, unit, brand and category (the code never changes, so the item's sales history stays together). **Delete** removes the item and its stock; past sales stay in the history.
+  - Branches share the main shop's codes. Store items stay on the phone: they are never sent to the online catalog, product requests or market insights.
 
 ### 4. Sales Reports & Profit Analytics (`ShopSalesHistoryScreen`)
 - **Time Period Filter**: Quick filter bar for **Today**, **Week**, **Month**, and **Custom** (calendar date range picker).
@@ -136,7 +142,14 @@ Four tabs: **Home · Catalog · Shops · Backup**.
 
 ### 4. Merchant Shops Directory (`AdminShopsScreen`) — read-only
 - Lists shops that have signed in to the mobile app: name, owner, phone, location, currency, branch count, registration date, last active, and number of product requests sent.
-- **Privacy:** the admin cannot open a shop's workspace. Shops' sales, stock, prices, customers, debts and expenses never leave their phones and are not visible to the admin.
+- **Privacy:** the admin cannot open a shop's workspace. Shops' sales, stock, prices, customers, debts and expenses stay on their phones and are not visible to the admin. The only exception is the opt-in, anonymised totals described under Market Insights.
+
+### Market Insights (`InsightsScreen`): opt-in, anonymised
+Aggregated sell-out data for FMCG brands, built only from shops that turned on **Market Insights** in the shop menu (off by default).
+- **What a shop sends** (once a week, for the finished Monday–Sunday week, and only while the switch is on): per catalog product, the units sold, sales value, lowest and highest price, units sold on offer, and the number of days it was out of stock or low; plus the week's number of sales and the M-Pesa, cash, card and credit split. The only location sent is the **county**.
+- **Never sent:** receipts or single sales, times of day, customers, debts, expenses, cost prices, profit, or the shop's name, phone and exact location.
+- **Protections on the server** (`admin_insights`): the raw rows sit in locked tables that no one can read directly. Each figure shown combines **at least 10 shops**, and **no shop makes up more than 40%** of it; anything else is left out. The latest complete week is held back for one week. Turning the switch off deletes everything the shop has sent.
+- **Portal page:** filters for county and 4, 8 or 12 weeks; KPIs; top products (units, sales value, distribution, median price and 10th–90th percentile range, share sold on offer, out-of-stock rate); weekly trend; payment mix; brand share by category; most out-of-stock products; and a **CSV export** (recorded in the audit log).
 
 ### 5. Data Sync, Export & Batch Import (`ExportScreen` & `ProductImportDialog`)
 - **Bulk Product Import**: Ingest external product catalogs from device storage (`.csv`, `.json`, `.txt`) or clipboard.
@@ -211,12 +224,15 @@ lib/
 │   ├── export_service.dart                   # CSV / JSON export for master catalog & shop data
 │   ├── app_mode_service.dart                 # Shop owner session & branch switching
 │   ├── remote_catalog_service.dart           # Shop ↔ Supabase: catalog pull, requests, offline queue
+│   ├── shop_auth_service.dart                # Shop sign-up / sign-in / sessions (phone + password)
 │   ├── shop_directory_service.dart           # Shares a shop's directory details (only) with the admin
 │   └── online_lookup_service.dart            # Optional barcode lookup service
 ├── screens/
 │   ├── auth/
-│   │   ├── auth_gateway_screen.dart          # Shop landing & login entry
-│   │   └── shop_login_screen.dart            # Merchant PIN / email authentication
+│   │   ├── auth_gateway_screen.dart          # Shop landing: Log in / Register a Duka
+│   │   ├── shop_login_screen.dart            # Phone number + password login
+│   │   ├── shop_register_screen.dart         # Register a Duka (opens the online account)
+│   │   └── auth_widgets.dart                 # Shared form fields for the auth screens
 │   ├── root_navigation.dart                  # Shop router: Gateway → ShopShell
 │   └── shop/
 │       ├── shop_shell.dart                   # Shop bottom nav (4 tabs)
@@ -252,7 +268,9 @@ lib/
 4. Copy `supabase.json.example` to `supabase.json` and fill in your values from **Project Settings → API**: the Project URL, and the **publishable** key (or legacy **anon** key). `supabase.json` is git-ignored. Never use the secret / service_role key in the apps.
 5. Pass the file to every `flutter run` / `flutter build` with `--dart-define-from-file=supabase.json`.
 
-Without `supabase.json`, the shop app still works fully offline. Only "Check Online Database" and sending requests are unavailable; requests are queued until the app is built with Supabase settings.
+**Shop logins:** shops sign up and log in with a phone number and password through the `shop_sign_up` / `shop_sign_in` functions in the schema. No SMS provider or Supabase Auth setup is needed for shops. Passwords are bcrypt-hashed, five wrong attempts lock an account for 15 minutes, and sessions can be revoked. Owners who forget their password are helped by support: **Shops → (shop) → Reset login** in the admin portal sets a temporary password.
+
+Without `supabase.json`, the shop app can't log in or register. Only "Check Online Database" and sending requests are unavailable; requests are queued until the app is built with Supabase settings.
 
 > **Free tier note:** free Supabase projects pause after about a week without activity. Resume the project from the dashboard, or use a paid plan for production.
 
@@ -302,7 +320,25 @@ Web output: `build/web/` — deploy to any static host (Firebase Hosting, Netlif
 
 ## 📜 Changelog
 
-### Latest (Nov 2026) — Admin web portal & Supabase
+### Dec 2026: Store items with their own codes
+- Create, edit and delete store-specific codes for loose and unbranded goods to track their stock and sales; cashiers add them from Browse Stock (see Shop Inventory Manager). Local SQLite gets a `products.store_shop_id` column, added automatically on start-up.
+- Tests: code generation and check digits (`test/store_barcode_test.dart`); the full create, look-up, edit and delete flow on a real SQLite database (`test/store_items_db_test.dart`, using `sqflite_common_ffi`, now a dev dependency).
+
+### Dec 2026: Market Insights (opt-in)
+- **Shop app:** Market Insights in the profile menu, with an explanation of what is and isn't shared, a county picker (all 47 counties) and an on/off switch. It is off by default. Weekly totals are sent automatically by the background sync; a daily stock snapshot (kept on the phone for 70 days) supplies the out-of-stock and low-stock days.
+- **Admin portal:** new **Market Insights** page with a CSV export.
+- **Server:** `set_insights_consent`, `submit_insights` and `admin_insights`, plus the `insight_items` and `insight_weeks` tables (locked). **Re-run `supabase/schema.sql`** to add them.
+
+### Latest (Dec 2026) — Real shop accounts
+- **Phone number + password login** for shops, checked by the Supabase database (bcrypt hashes, lockout after 5 wrong attempts, revocable sessions). The shop picker, preset shop names and the default `1234` PIN are gone.
+- **Register a Duka** opens the shop's online account; logging in on a new phone sets the shop up there.
+- **Change password** in the shop menu; **Reset login** for support staff in the admin portal.
+- **Sign-up rate limits:** per network, 10 attempts an hour and 3 new shops a day; 300 new shops an hour overall. Only a hash of the IP address is stored, for 2 days.
+- **Accurate sales totals:** the analytics totals, tender split and WhatsApp summary now cover every sale in the period (previously only the latest 100); the sales CSV export includes every sale.
+- **Password rules** (app and server): at least 8 characters with letters and numbers, not a common password, not the phone number or shop name; live strength meter when registering.
+- **No dummy data:** the demo shop ("Nairobi Central Mart") and the six sample products are no longer created and are removed from existing installs; the dashboard and sales screens show only real figures (trend vs yesterday / previous period, 7-day sparkline, best sellers with profit from recorded cost prices).
+
+### Nov 2026 — Admin web portal & Supabase
 - **Separate apps:** the shop mobile app no longer contains any admin screens or the "Administrator Portal" button. Admin is now a **Flutter web app** (`lib/main_admin.dart`).
 - **Supabase backend:** the master catalog lives in Supabase. Shops keep scanning offline from SQLite; unknown barcodes are pulled from the online catalog and cached locally.
 - **Product requests:** products missing online are sent to the admin (queued offline and sent automatically when back online). The admin reviews them live and approves or rejects.

@@ -6,6 +6,7 @@ import '../models/product.dart';
 import '../models/shop.dart';
 import 'database_helper.dart';
 import 'app_mode_service.dart';
+import 'insights_service.dart';
 import 'shop_directory_service.dart';
 
 /// Thrown when the online database cannot be reached (no internet, server
@@ -312,6 +313,7 @@ class RemoteCatalogService {
     await syncPendingRequests();
     final mode = AppModeService.instance;
     if (mode.isShopOwner) await refreshUnseenAnswers(mode.currentMainShop);
+    if (mode.isShopOwner) await InsightsService.instance.sync();
   }
 
   /// Start background sync: once now, then periodically.

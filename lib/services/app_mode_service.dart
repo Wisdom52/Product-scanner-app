@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import '../models/shop.dart';
 import 'database_helper.dart';
-import 'shop_directory_service.dart';
 
-/// Global service managing shop-owner authentication state, the active Shop
-/// profile, and branch switching.
+/// Global service managing the signed-in shop on this phone, the active Shop
+/// profile, and branch switching. Signing in and out with a phone number and
+/// password is handled by ShopAuthService.
 ///
 /// Administrator authentication lives in the separate admin web app
 /// (lib/admin/services/admin_auth_service.dart).
@@ -107,7 +107,8 @@ class AppModeService extends ChangeNotifier {
     }
   }
 
-  /// Sign out to the Auth / Portal Gateway screen
+  /// Leave the shop and return to the Auth / Portal Gateway screen. Call
+  /// ShopAuthService.signOut() to also end the online session.
   void signOut() {
     _isAuthenticated = false;
     _activeShop = null;
@@ -117,57 +118,6 @@ class AppModeService extends ChangeNotifier {
   /// Legacy helper for internal tab switching
   void switchToShop(Shop shop) {
     loginAsShop(shop);
-  }
-
-  /// Sign up a new main merchant shop account and immediately authenticate into it.
-  /// (Branches are created subsequently from within the shop profile area).
-  Future<Shop> signUpShop({
-    required String name,
-    required String ownerName,
-    String phone = '',
-    String location = '',
-    String currency = 'KES',
-    String? cloudId,
-  }) async {
-    final newShop = Shop(
-      name: name,
-      ownerName: ownerName,
-      phone: phone,
-      location: location,
-      currency: currency,
-      parentId: null, // Always a main shop on signup
-    );
-
-    final id = await DatabaseHelper.instance.insertShop(newShop);
-    final created = newShop.copyWith(id: id);
-
-    if (cloudId != null && cloudId.isNotEmpty) {
-      await ShopDirectoryService.instance.associateCloudId(id, cloudId);
-    }
-
-    await refreshShops();
-    _activeShop = created;
-    _isAuthenticated = true;
-    notifyListeners();
-
-    return created;
-  }
-
-  /// Create a new main shop account (backward compatibility)
-  Future<Shop> createShop({
-    required String name,
-    required String ownerName,
-    String phone = '',
-    String location = '',
-    String currency = 'KES',
-  }) async {
-    return await signUpShop(
-      name: name,
-      ownerName: ownerName,
-      phone: phone,
-      location: location,
-      currency: currency,
-    );
   }
 
   /// Create a branch under an existing main shop

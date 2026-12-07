@@ -56,6 +56,12 @@ class ShopAccount {
   int get lookupHits30d => (raw['lookup_hits_30d'] as num?)?.toInt() ?? 0;
   int get notesCount => (raw['notes_count'] as num?)?.toInt() ?? 0;
 
+  /// Number the owner logs in with (2547XXXXXXXX), if set.
+  String get loginPhone => (raw['phone_normalized'] as String? ?? '').trim();
+
+  /// Whether the shop has a login password (older shops may not).
+  bool get hasPassword => raw['has_password'] == true;
+
   /// Share of this shop's online lookups that the catalog answered.
   double? get coverage30d => lookups30d == 0 ? null : lookupHits30d / lookups30d;
 
@@ -151,6 +157,16 @@ class AdminDataService {
     });
   }
 
+  /// Set a temporary login password (and optionally the login phone number)
+  /// for a shop whose owner forgot it. Signs the shop out everywhere.
+  Future<void> resetShopLogin(String shopId, {required String temporaryPassword, String? phone}) async {
+    await _db.rpc('admin_reset_shop_login', params: {
+      'p_id': shopId,
+      'p_new_password': temporaryPassword,
+      'p_phone': (phone == null || phone.trim().isEmpty) ? null : phone.trim(),
+    });
+  }
+
   Future<List<ShopNote>> shopNotes(String shopId) async {
     final rows = await _db.from('shop_notes').select().eq('shop_id', shopId).order('created_at', ascending: false);
     return rows.map(ShopNote.fromMap).toList();
@@ -237,6 +253,15 @@ class AdminDataService {
 
   Future<Map<String, dynamic>> report({int days = 30}) async {
     final res = await _db.rpc('admin_report', params: {'p_days': days});
+    return (res as Map).cast<String, dynamic>();
+  }
+
+  // ── Market insights ───────────────────────────────────────────────────────
+
+  /// Anonymised market totals from consenting shops (see admin_insights in
+  /// supabase/schema.sql: only groups of 10+ shops are returned).
+  Future<Map<String, dynamic>> insights({int weeks = 4, String? county}) async {
+    final res = await _db.rpc('admin_insights', params: {'p_weeks': weeks, 'p_county': county});
     return (res as Map).cast<String, dynamic>();
   }
 }

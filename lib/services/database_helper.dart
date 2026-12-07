@@ -8,6 +8,7 @@ import '../models/shop_item.dart';
 import '../models/sale.dart';
 import '../models/customer_debt.dart';
 import '../models/shop_expense.dart';
+import 'store_barcode.dart';
 
 /// Summary result of an external product import transaction
 class ImportResult {
@@ -53,6 +54,10 @@ class DatabaseHelper {
       onOpen: (db) async {
         try {
           await db.execute('ALTER TABLE shops ADD COLUMN parent_id INTEGER;');
+        } catch (_) {}
+        // Store items: the shop's own codes for loose / unbranded goods.
+        try {
+          await db.execute('ALTER TABLE products ADD COLUMN store_shop_id INTEGER;');
         } catch (_) {}
         try {
           await db.execute('''
@@ -315,10 +320,8 @@ class DatabaseHelper {
       CREATE INDEX idx_shop_expenses_date ON shop_expenses (expense_date);
     ''');
 
-    // Pre-seed popular Kenyan FMCG products for demonstration
-    await _seedInitialProducts(db);
-    // Pre-seed a demo shop with initial inventory
-    await _seedInitialShopData(db);
+    // Nothing is pre-seeded: products come from the online catalog or are
+    // added by the shop, and each shop comes from its owner's online account.
   }
 
   Future<void> _onUpgradeDB(Database db, int oldVersion, int newVersion) async {
@@ -394,187 +397,63 @@ class DatabaseHelper {
           FOREIGN KEY (sale_id) REFERENCES sales (id) ON DELETE CASCADE
         )
       ''');
-
-      await _seedInitialShopData(db);
     }
   }
 
-  Future<void> _seedInitialProducts(Database db) async {
-    final now = DateTime.now().toIso8601String();
-    final seedItems = [
-      {
-        'barcode': '6161100010214',
-        'name': 'Pembe Maize Meal Flour',
-        'brand': 'Pembe Flour Mills',
-        'category': 'Food & Staples',
-        'unit_size': '2 kg',
-        'created_at': now,
-        'updated_at': now,
-      },
-      {
-        'barcode': '6161101200423',
-        'name': 'Brookside Dairy Best Whole Milk',
-        'brand': 'Brookside Dairy',
-        'category': 'Dairy & Chilled',
-        'unit_size': '500 ml',
-        'created_at': now,
-        'updated_at': now,
-      },
-      {
-        'barcode': '6161102938471',
-        'name': 'Royco Mchuzi Mix Beef Flavor',
-        'brand': 'Royco',
-        'category': 'Spices & Seasoning',
-        'unit_size': '200 g',
-        'created_at': now,
-        'updated_at': now,
-      },
-      {
-        'barcode': '6161103847291',
-        'name': 'Omo Fast Action Detergent Powder',
-        'brand': 'Omo',
-        'category': 'Household & Laundry',
-        'unit_size': '1 kg',
-        'created_at': now,
-        'updated_at': now,
-      },
-      {
-        'barcode': '6161104928172',
-        'name': 'Geisha Beauty Soap Rose & Honey',
-        'brand': 'Geisha',
-        'category': 'Personal Care',
-        'unit_size': '225 g',
-        'created_at': now,
-        'updated_at': now,
-      },
-      {
-        'barcode': '6161105829104',
-        'name': 'Kericho Gold Pure Kenya Black Tea',
-        'brand': 'Kericho Gold',
-        'category': 'Beverages',
-        'unit_size': '100 Tea Bags (200 g)',
-        'created_at': now,
-        'updated_at': now,
-      },
-    ];
+  /// Sample products (with made-up barcodes) that older versions added to
+  /// the catalog on first launch.
+  static const _seededSampleProducts = [
+    ('6161100010214', 'Pembe Maize Meal Flour'),
+    ('6161101200423', 'Brookside Dairy Best Whole Milk'),
+    ('6161102938471', 'Royco Mchuzi Mix Beef Flavor'),
+    ('6161103847291', 'Omo Fast Action Detergent Powder'),
+    ('6161104928172', 'Geisha Beauty Soap Rose & Honey'),
+    ('6161105829104', 'Kericho Gold Pure Kenya Black Tea'),
+  ];
 
-    for (final item in seedItems) {
-      await db.insert('products', item, conflictAlgorithm: ConflictAlgorithm.ignore);
+  /// Remove the sample products older versions seeded, unless a shop on this
+  /// phone has stocked or sold them.
+  Future<void> removeSeededSampleProducts() async {
+    final db = await instance.database;
+    for (final (barcode, name) in _seededSampleProducts) {
+      final used = await db.rawQuery('''
+        SELECT 1 FROM shop_inventory WHERE barcode = ?
+        UNION SELECT 1 FROM sale_items WHERE barcode = ?
+        LIMIT 1
+      ''', [barcode, barcode]);
+      if (used.isNotEmpty) continue;
+      await db.delete('products', where: 'barcode = ? AND name = ?', whereArgs: [barcode, name]);
+      await db.delete('scan_history', where: 'barcode = ?', whereArgs: [barcode]);
     }
   }
 
-  Future<void> _seedInitialShopData(Database db) async {
-    final now = DateTime.now().toIso8601String();
-
-    // Check if shop exists
-    final existingShops = await db.query('shops', limit: 1);
-    if (existingShops.isEmpty) {
-      final shopId = await db.insert('shops', {
-        'name': 'Nairobi Central Mart',
-        'owner_name': 'John Kamau',
-        'phone': '+254 712 345 678',
-        'location': 'Kimathi Street, Nairobi CBD',
-        'currency': 'KES',
-        'created_at': now,
-      });
-
-      // Seed initial inventory for this shop referencing the master barcodes
-      final inventorySeed = [
-        {
-          'shop_id': shopId,
-          'barcode': '6161100010214', // Pembe Maize Meal
-          'selling_price': 220.0,
-          'cost_price': 185.0,
-          'stock_quantity': 35,
-          'low_stock_threshold': 10,
-          'shelf_location': 'Aisle 1 - Staples',
-          'updated_at': now,
-        },
-        {
-          'shop_id': shopId,
-          'barcode': '6161101200423', // Brookside Milk
-          'selling_price': 70.0,
-          'cost_price': 54.0,
-          'stock_quantity': 4, // Low stock demo!
-          'low_stock_threshold': 8,
-          'shelf_location': 'Dairy Chiller B',
-          'updated_at': now,
-        },
-        {
-          'shop_id': shopId,
-          'barcode': '6161102938471', // Royco Mchuzi Mix
-          'selling_price': 45.0,
-          'cost_price': 32.0,
-          'stock_quantity': 50,
-          'low_stock_threshold': 12,
-          'shelf_location': 'Spices Shelf 3',
-          'updated_at': now,
-        },
-        {
-          'shop_id': shopId,
-          'barcode': '6161103847291', // Omo Fast Action
-          'selling_price': 340.0,
-          'cost_price': 280.0,
-          'stock_quantity': 18,
-          'low_stock_threshold': 5,
-          'shelf_location': 'Cleaning Bay A',
-          'updated_at': now,
-        },
-        {
-          'shop_id': shopId,
-          'barcode': '6161104928172', // Geisha Beauty Soap
-          'selling_price': 115.0,
-          'cost_price': 88.0,
-          'stock_quantity': 3, // Low stock demo!
-          'low_stock_threshold': 6,
-          'shelf_location': 'Cosmetics Shelf 2',
-          'updated_at': now,
-        },
-        {
-          'shop_id': shopId,
-          'barcode': '6161105829104', // Kericho Gold Tea
-          'selling_price': 270.0,
-          'cost_price': 215.0,
-          'stock_quantity': 22,
-          'low_stock_threshold': 5,
-          'shelf_location': 'Beverages Aisle',
-          'updated_at': now,
-        },
-      ];
-
-      for (final inv in inventorySeed) {
-        await db.insert('shop_inventory', inv, conflictAlgorithm: ConflictAlgorithm.ignore);
-      }
-
-      // Seed a sample past sale for demonstration
-      final saleId = await db.insert('sales', {
-        'shop_id': shopId,
-        'receipt_number': 'RCP-00101',
-        'total_amount': 335.0,
-        'total_cost': 273.0,
-        'items_count': 2,
-        'payment_method': 'M-Pesa',
-        'created_at': DateTime.now().subtract(const Duration(hours: 2)).toIso8601String(),
-      });
-
-      await db.insert('sale_items', {
-        'sale_id': saleId,
-        'barcode': '6161100010214',
-        'product_name': 'Pembe Maize Meal Flour',
-        'unit_size': '2 kg',
-        'quantity': 1,
-        'unit_price': 220.0,
-        'subtotal': 220.0,
-      });
-
-      await db.insert('sale_items', {
-        'sale_id': saleId,
-        'barcode': '6161104928172',
-        'product_name': 'Geisha Beauty Soap Rose & Honey',
-        'unit_size': '225 g',
-        'quantity': 1,
-        'unit_price': 115.0,
-        'subtotal': 115.0,
+  /// Remove the demo shop ("Nairobi Central Mart") that older versions
+  /// created on first launch, with its sample stock and sales. A shop that
+  /// was linked to an online account is never touched.
+  Future<void> removeSeededDemoShop() async {
+    final db = await instance.database;
+    final rows = await db.query(
+      'shops',
+      columns: ['id'],
+      where: 'name = ? AND owner_name = ? AND phone = ? AND parent_id IS NULL',
+      whereArgs: ['Nairobi Central Mart', 'John Kamau', '+254 712 345 678'],
+    );
+    for (final row in rows) {
+      final id = row['id'] as int;
+      try {
+        final linked = await db.query('shop_cloud_ids', where: 'shop_id = ?', whereArgs: [id], limit: 1);
+        if (linked.isNotEmpty) continue;
+      } catch (_) {} // link table not created yet
+      await db.transaction((txn) async {
+        final shopIds = [id, ...(await txn.query('shops', columns: ['id'], where: 'parent_id = ?', whereArgs: [id]))
+            .map((r) => r['id'] as int)];
+        final marks = List.filled(shopIds.length, '?').join(',');
+        await txn.delete('sale_items', where: 'sale_id IN (SELECT id FROM sales WHERE shop_id IN ($marks))', whereArgs: shopIds);
+        await txn.delete('debt_payments', where: 'debt_id IN (SELECT id FROM customer_debts WHERE shop_id IN ($marks))', whereArgs: shopIds);
+        for (final table in ['sales', 'customer_debts', 'shop_expenses', 'shop_inventory', 'product_requests']) {
+          await txn.delete(table, where: 'shop_id IN ($marks)', whereArgs: shopIds);
+        }
+        await txn.delete('shops', where: 'id IN ($marks)', whereArgs: shopIds);
       });
     }
   }
@@ -945,7 +824,95 @@ class DatabaseHelper {
   /// Delete a shop account
   Future<int> deleteShop(int id) async {
     final db = await instance.database;
+    await db.delete('products', where: 'store_shop_id = ?', whereArgs: [id]);
     return await db.delete('shops', where: 'id = ?', whereArgs: [id]);
+  }
+
+  // ==========================================
+  // --- Store items (the shop's own barcodes) ---
+  // ==========================================
+
+  /// A new random store code that no product on this phone uses yet.
+  Future<String> generateStoreBarcode() async {
+    for (var i = 0; i < 50; i++) {
+      final code = StoreBarcode.generate();
+      if (!await barcodeExists(code)) return code;
+    }
+    throw Exception('Could not generate a free store code. Please try again.');
+  }
+
+  /// Store items of [ownerShopId] (the main shop), with [shopId]'s price and
+  /// stock where that shop stocks them (null otherwise).
+  Future<List<({Product product, ShopItem? item})>> getStoreItems(int ownerShopId, int shopId) async {
+    final db = await instance.database;
+    final products = (await db.query('products',
+            where: 'store_shop_id = ?', whereArgs: [ownerShopId], orderBy: 'name COLLATE NOCASE ASC'))
+        .map(Product.fromMap)
+        .toList();
+    final stocked = {for (final it in await getShopInventory(shopId, stockFilter: 'store_items')) it.barcode: it};
+    return [for (final p in products) (product: p, item: stocked[p.barcode])];
+  }
+
+  /// Create a store item and stock it in [shopId] in one step.
+  Future<void> createStoreItem({
+    required Product product,
+    required int shopId,
+    required double sellingPrice,
+    double costPrice = 0.0,
+    required int stockQuantity,
+    int lowStockThreshold = 5,
+  }) async {
+    if (product.storeShopId == null) throw ArgumentError('storeShopId is required');
+    final db = await instance.database;
+    final code = product.barcode.trim();
+    if (await barcodeExists(code)) {
+      throw Exception('Barcode $code is already used by another product on this phone.');
+    }
+    final now = DateTime.now().toIso8601String();
+    await db.transaction((txn) async {
+      await txn.insert('products', product.toMap()..remove('id'), conflictAlgorithm: ConflictAlgorithm.abort);
+      await txn.insert('shop_inventory', {
+        'shop_id': shopId,
+        'barcode': code,
+        'selling_price': sellingPrice,
+        'cost_price': costPrice,
+        'stock_quantity': stockQuantity,
+        'low_stock_threshold': lowStockThreshold,
+        'shelf_location': '',
+        'updated_at': now,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    });
+  }
+
+  /// Update a store item's details (name, brand, category, selling unit).
+  /// Its barcode never changes, so printed labels keep working.
+  Future<void> updateStoreItem(Product product) async {
+    final db = await instance.database;
+    await db.update(
+      'products',
+      {
+        'name': product.name.trim(),
+        'brand': product.brand.trim(),
+        'category': product.category.trim(),
+        'unit_size': product.unitSize.trim(),
+        'updated_at': DateTime.now().toIso8601String(),
+      },
+      where: 'barcode = ? AND store_shop_id IS NOT NULL',
+      whereArgs: [product.barcode.trim()],
+    );
+  }
+
+  /// Delete a store item and its stock in every shop on this phone. Past
+  /// sales keep their lines (name, price and quantity are stored with them).
+  Future<void> deleteStoreItem(String barcode) async {
+    final db = await instance.database;
+    final code = barcode.trim();
+    await db.transaction((txn) async {
+      final n = await txn.delete('products', where: 'barcode = ? AND store_shop_id IS NOT NULL', whereArgs: [code]);
+      if (n == 0) return;
+      await txn.delete('shop_inventory', where: 'barcode = ?', whereArgs: [code]);
+      await txn.delete('scan_history', where: 'barcode = ?', whereArgs: [code]);
+    });
   }
 
   // ==========================================
@@ -1043,6 +1010,8 @@ class DatabaseHelper {
       whereClauses.add('si.stock_quantity <= 0');
     } else if (stockFilter == 'in_stock') {
       whereClauses.add('si.stock_quantity > 0');
+    } else if (stockFilter == 'store_items') {
+      whereClauses.add('p.store_shop_id IS NOT NULL');
     } else if (stockFilter == 'on_offer') {
       whereClauses.add('si.is_offer_active = 1 AND si.discount_price IS NOT NULL AND si.discount_price > 0 AND si.discount_price < si.selling_price');
     }
@@ -1064,7 +1033,8 @@ class DatabaseHelper {
         p.name,
         p.brand,
         p.category,
-        p.unit_size
+        p.unit_size,
+        p.store_shop_id
       FROM shop_inventory si
       INNER JOIN products p ON si.barcode = p.barcode
       WHERE ${whereClauses.join(' AND ')}
@@ -1096,7 +1066,8 @@ class DatabaseHelper {
         p.name,
         p.brand,
         p.category,
-        p.unit_size
+        p.unit_size,
+        p.store_shop_id
       FROM shop_inventory si
       INNER JOIN products p ON si.barcode = p.barcode
       WHERE si.shop_id = ? AND si.barcode = ?
@@ -1205,7 +1176,8 @@ class DatabaseHelper {
         p.name,
         p.brand,
         p.category,
-        p.unit_size
+        p.unit_size,
+        p.store_shop_id
       FROM shop_inventory si
       INNER JOIN products p ON si.barcode = p.barcode
       WHERE si.shop_id = ? AND si.stock_quantity <= si.low_stock_threshold
@@ -1283,7 +1255,8 @@ class DatabaseHelper {
   }
 
   /// Get sales history for a shop
-  Future<List<Sale>> getShopSales(int shopId, {int limit = 50}) async {
+  /// Latest sales of a shop, newest first. [limit] null = every sale.
+  Future<List<Sale>> getShopSales(int shopId, {int? limit = 50}) async {
     final db = await instance.database;
     final results = await db.query(
       'sales',
@@ -1336,6 +1309,13 @@ class DatabaseHelper {
       WHERE shop_id = ?
     ''', [shopId]);
 
+    final yesterdayStart = DateTime(now.year, now.month, now.day - 1).toIso8601String();
+    final salesYesterday = await db.rawQuery('''
+      SELECT COALESCE(SUM(total_amount), 0.0) as revenue
+      FROM sales
+      WHERE shop_id = ? AND created_at >= ? AND created_at < ?
+    ''', [shopId, yesterdayStart, todayStart]);
+
     final sRow = salesToday.first;
     final iRow = invStats.first;
 
@@ -1343,11 +1323,76 @@ class DatabaseHelper {
       'today_orders': (sRow['count'] as num?)?.toInt() ?? 0,
       'today_revenue': (sRow['revenue'] as num?)?.toDouble() ?? 0.0,
       'today_profit': (sRow['profit'] as num?)?.toDouble() ?? 0.0,
+      'yesterday_revenue': (salesYesterday.first['revenue'] as num?)?.toDouble() ?? 0.0,
       'total_products': (iRow['total_items'] as num?)?.toInt() ?? 0,
       'total_units': (iRow['total_units'] as num?)?.toInt() ?? 0,
       'inventory_value': (iRow['inventory_value'] as num?)?.toDouble() ?? 0.0,
       'low_stock_count': (iRow['low_stock_count'] as num?)?.toInt() ?? 0,
     };
+  }
+
+  /// Totals over **every** sale from [startDate] (inclusive) to [endDate]
+  /// (exclusive) — unlike the sales list, which is capped. Keys: orders,
+  /// revenue, cost, and revenue per tender: mpesa, cash, card, credit.
+  Future<Map<String, num>> getSalesSummary(int shopId, {DateTime? startDate, DateTime? endDate}) async {
+    final db = await instance.database;
+    final where = ['shop_id = ?'];
+    final args = <Object>[shopId];
+    if (startDate != null) {
+      where.add('created_at >= ?');
+      args.add(startDate.toIso8601String());
+    }
+    if (endDate != null) {
+      where.add('created_at < ?');
+      args.add(endDate.toIso8601String());
+    }
+    final rows = await db.rawQuery('''
+      SELECT
+        COUNT(*) AS orders,
+        COALESCE(SUM(total_amount), 0.0) AS revenue,
+        COALESCE(SUM(total_cost), 0.0) AS cost,
+        COALESCE(SUM(CASE WHEN lower(payment_method) LIKE '%mpesa%'
+                            OR lower(payment_method) LIKE '%m-pesa%' THEN total_amount END), 0.0) AS mpesa,
+        COALESCE(SUM(CASE WHEN lower(payment_method) LIKE '%cash%' THEN total_amount END), 0.0) AS cash,
+        COALESCE(SUM(CASE WHEN lower(payment_method) LIKE '%card%' THEN total_amount END), 0.0) AS card,
+        COALESCE(SUM(CASE WHEN lower(payment_method) LIKE '%credit%' THEN total_amount END), 0.0) AS credit
+      FROM sales
+      WHERE ${where.join(' AND ')}
+    ''', args);
+    final r = rows.first;
+    return {
+      'orders': (r['orders'] as num?) ?? 0,
+      for (final k in ['revenue', 'cost', 'mpesa', 'cash', 'card', 'credit']) k: (r[k] as num?) ?? 0.0,
+    };
+  }
+
+  /// Revenue for each of the last [days] days, oldest first (today last).
+  Future<List<double>> getDailyRevenue(int shopId, {int days = 7}) async {
+    final db = await instance.database;
+    final now = DateTime.now();
+    final start = DateTime(now.year, now.month, now.day - (days - 1));
+    final rows = await db.rawQuery('''
+      SELECT substr(created_at, 1, 10) AS day, COALESCE(SUM(total_amount), 0.0) AS revenue
+      FROM sales
+      WHERE shop_id = ? AND created_at >= ?
+      GROUP BY day
+    ''', [shopId, start.toIso8601String()]);
+    final byDay = {for (final r in rows) r['day'] as String: (r['revenue'] as num).toDouble()};
+    return [
+      for (var i = 0; i < days; i++)
+        byDay[DateTime(start.year, start.month, start.day + i).toIso8601String().substring(0, 10)] ?? 0.0,
+    ];
+  }
+
+  /// Total revenue of sales made from [start] (inclusive) to [end] (exclusive).
+  Future<double> getRevenueBetween(int shopId, DateTime start, DateTime end) async {
+    final db = await instance.database;
+    final rows = await db.rawQuery('''
+      SELECT COALESCE(SUM(total_amount), 0.0) AS revenue
+      FROM sales
+      WHERE shop_id = ? AND created_at >= ? AND created_at < ?
+    ''', [shopId, start.toIso8601String(), end.toIso8601String()]);
+    return (rows.first['revenue'] as num?)?.toDouble() ?? 0.0;
   }
 
   /// Get sales history for a shop with optional date & payment filtering
@@ -1411,9 +1456,12 @@ class DatabaseHelper {
         si.product_name,
         si.unit_size,
         SUM(si.quantity) as total_qty,
-        SUM(si.subtotal) as total_revenue
+        SUM(si.subtotal) as total_revenue,
+        -- Cost price the shop recorded for the item (0 = not recorded).
+        COALESCE(MAX(inv.cost_price), 0.0) as unit_cost
       FROM sale_items si
       INNER JOIN sales s ON si.sale_id = s.id
+      LEFT JOIN shop_inventory inv ON inv.shop_id = s.shop_id AND inv.barcode = si.barcode
       WHERE ${whereClauses.join(' AND ')}
       GROUP BY si.barcode
       ORDER BY total_qty DESC

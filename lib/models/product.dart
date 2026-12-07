@@ -21,6 +21,13 @@ class Product {
 
   bool get isDeleted => deletedAt != null;
 
+  /// For a store item (the shop's own code for loose or unbranded goods):
+  /// the local id of the main shop that made it. Null for catalog products.
+  /// Store items exist only on the shop's phone and are never sent online.
+  final int? storeShopId;
+
+  bool get isStoreItem => storeShopId != null;
+
   Product({
     this.id,
     required this.barcode,
@@ -31,6 +38,7 @@ class Product {
     DateTime? createdAt,
     DateTime? updatedAt,
     this.deletedAt,
+    this.storeShopId,
   })  : createdAt = createdAt ?? DateTime.now(),
         updatedAt = updatedAt ?? DateTime.now();
 
@@ -44,6 +52,7 @@ class Product {
       'unit_size': unitSize.trim(),
       'created_at': createdAt.toIso8601String(),
       'updated_at': updatedAt.toIso8601String(),
+      if (storeShopId != null) 'store_shop_id': storeShopId,
     };
   }
 
@@ -62,6 +71,7 @@ class Product {
           ? DateTime.tryParse(map['updated_at'] as String) ?? DateTime.now()
           : DateTime.now(),
       deletedAt: map['deleted_at'] is String ? DateTime.tryParse(map['deleted_at'] as String) : null,
+      storeShopId: map['store_shop_id'] as int?,
     );
   }
 
@@ -85,6 +95,7 @@ class Product {
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       deletedAt: deletedAt,
+      storeShopId: storeShopId,
     );
   }
 }

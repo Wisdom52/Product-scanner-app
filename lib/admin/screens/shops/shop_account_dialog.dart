@@ -1,4 +1,6 @@
+import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../../../theme/app_colors.dart';
 import '../../services/admin_auth_service.dart';
@@ -135,6 +137,75 @@ class _ShopAccountDialogState extends State<ShopAccountDialog> {
     if (mounted) setState(() => _saving = false);
   }
 
+  /// Support reset for an owner who forgot their password: a temporary
+  /// password (and, if needed, a corrected login number).
+  Future<void> _resetLogin() async {
+    // 10 random characters with at least one letter and one digit (the shop
+    // password rules), avoiding look-alikes such as 0/O and 1/l.
+    const letters = 'abcdefghjkmnpqrstuvwxyz';
+    const digits = '23456789';
+    const chars = letters + digits;
+    final rnd = Random.secure();
+    final picked = [
+      letters[rnd.nextInt(letters.length)],
+      digits[rnd.nextInt(digits.length)],
+      for (var i = 0; i < 8; i++) chars[rnd.nextInt(chars.length)],
+    ]..shuffle(rnd);
+    final tempPassword = picked.join();
+    final phoneCtrl = TextEditingController(text: _shop.loginPhone.isNotEmpty ? '+${_shop.loginPhone}' : _shop.phone);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Reset login for ${_shop.name}?'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Only do this after confirming you are talking to the shop owner (e.g. call back the '
+                'registered number). The shop is signed out on every phone.',
+                style: TextStyle(fontSize: 13, color: AppColors.textSecondary, height: 1.4),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: phoneCtrl,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(labelText: 'Login phone number'),
+              ),
+              const SizedBox(height: 14),
+              const Text('Temporary password', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+              const SizedBox(height: 4),
+              SelectableText(tempPassword,
+                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, letterSpacing: 2)),
+              const SizedBox(height: 4),
+              const Text('Give it to the owner; they can change it under Account → Change Password.',
+                  style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Reset login')),
+        ],
+      ),
+    );
+    final phone = phoneCtrl.text;
+    phoneCtrl.dispose();
+    if (ok != true) return;
+    setState(() => _saving = true);
+    try {
+      await AdminDataService.instance.resetShopLogin(_shop.id, temporaryPassword: tempPassword, phone: phone);
+      await Clipboard.setData(ClipboardData(text: tempPassword));
+      _snack('Login reset. Temporary password $tempPassword copied to the clipboard');
+      await _load();
+    } catch (e) {
+      _snack('Could not reset login: ${_err(e)}', error: true);
+    }
+    if (mounted) setState(() => _saving = false);
+  }
+
   Future<void> _saveBilling() async {
     setState(() => _saving = true);
     try {
@@ -215,6 +286,16 @@ class _ShopAccountDialogState extends State<ShopAccountDialog> {
             ],
           ),
         ],
+
+        _section('Login'),
+        _kv('Phone number', _shop.loginPhone.isEmpty ? 'Not set' : '+${_shop.loginPhone}'),
+        _kv('Password', _shop.hasPassword ? 'Set' : "Not set (owner can't log in)"),
+        if (_canManage)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: AdminButton(label: 'Reset login', icon: Icons.lock_reset_rounded,
+                onPressed: _saving ? null : _resetLogin),
+          ),
 
         _section('Plan & billing'),
         _dropdownRow('Plan', _plan, shopPlans, _canManage ? (v) => setState(() => _plan = v) : null),

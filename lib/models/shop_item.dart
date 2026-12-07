@@ -21,6 +21,9 @@ class ShopItem {
   final String category;
   final String unitSize;
 
+  /// The shop's own code for a loose or unbranded item (see StoreBarcode).
+  final bool isStoreItem;
+
   ShopItem({
     this.id,
     required this.shopId,
@@ -38,6 +41,7 @@ class ShopItem {
     required this.brand,
     required this.category,
     required this.unitSize,
+    this.isStoreItem = false,
   }) : updatedAt = updatedAt ?? DateTime.now();
 
   bool get isLowStock => stockQuantity <= lowStockThreshold && stockQuantity > 0;
@@ -97,6 +101,7 @@ class ShopItem {
       brand: map['brand'] as String? ?? '',
       category: map['category'] as String? ?? '',
       unitSize: map['unit_size'] as String? ?? '',
+      isStoreItem: map['store_shop_id'] != null,
     );
   }
 
@@ -135,6 +140,7 @@ class ShopItem {
       brand: brand ?? this.brand,
       category: category ?? this.category,
       unitSize: unitSize ?? this.unitSize,
+      isStoreItem: isStoreItem,
     );
   }
 }

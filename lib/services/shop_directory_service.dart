@@ -1,10 +1,10 @@
-import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
 import '../config/app_info.dart';
 import '../config/supabase_config.dart';
 import '../models/shop.dart';
 import 'database_helper.dart';
+import 'shop_auth_service.dart';
 
 /// Account status the administrator set for a shop.
 class ShopAccountStatus {
@@ -16,15 +16,15 @@ class ShopAccountStatus {
   bool get isBlocked => status == 'suspended' || status == 'deactivated';
 }
 
-/// Shares a shop's **administrative details only** (name, owner, contact,
-/// location, currency, branches, registration date, app version) with the
-/// admin's directory in Supabase, and receives the account status the admin
-/// set (e.g. suspended).
+/// Links shops on this phone to their online accounts, shares a shop's
+/// **administrative details only** (name, owner, location, currency,
+/// branches, app version) with the admin's directory in Supabase, and
+/// receives the account status the admin set (e.g. suspended).
 ///
 /// Sales, stock, prices, customers, debts and expenses never leave the phone.
 ///
-/// A shop joins the directory the first time someone logs into it on the
-/// phone (so the demo shop seeded on fresh installs isn't published).
+/// Every update is made with the signed-in owner's session token (see
+/// [ShopAuthService]), so a phone can only change its own shop.
 class ShopDirectoryService extends ChangeNotifier {
   static final ShopDirectoryService instance = ShopDirectoryService._();
   ShopDirectoryService._();
@@ -62,16 +62,6 @@ class ShopDirectoryService extends ChangeNotifier {
     _tableReady = true;
   }
 
-  static String _newUuid() {
-    final r = Random.secure();
-    final b = List<int>.generate(16, (_) => r.nextInt(256));
-    b[6] = (b[6] & 0x0f) | 0x40; // version 4
-    b[8] = (b[8] & 0x3f) | 0x80; // variant
-    final h = b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
-    return '${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-'
-        '${h.substring(16, 20)}-${h.substring(20)}';
-  }
-
   Future<String?> _getCloudId(int shopId) async {
     await _ensureTable();
     final db = await DatabaseHelper.instance.database;
@@ -79,19 +69,10 @@ class ShopDirectoryService extends ChangeNotifier {
     return rows.isEmpty ? null : rows.first['cloud_id'] as String;
   }
 
-  Future<String> _getOrCreateCloudId(int shopId) async {
-    final existing = await _getCloudId(shopId);
-    if (existing != null) return existing;
-    final id = _newUuid();
-    final db = await DatabaseHelper.instance.database;
-    await db.insert(_table, {'shop_id': shopId, 'cloud_id': id});
-    return id;
-  }
-
   static int? _mainId(Shop? shop) => shop == null ? null : (shop.isBranch ? shop.parentId : shop.id);
 
-  /// Directory id for [shop] (branches resolve to their main shop), or null
-  /// if the shop hasn't joined the directory yet.
+  /// Online account id for [shop] (branches resolve to their main shop), or
+  /// null if the shop isn't linked to an account.
   Future<String?> cloudIdFor(Shop? shop) async {
     final mainId = _mainId(shop);
     if (mainId == null) return null;
@@ -114,43 +95,83 @@ class ShopDirectoryService extends ChangeNotifier {
     }
   }
 
-  /// Add/update [mainShop] in the admin directory. Best effort: silently
-  /// does nothing when offline.
+  /// Link the local (SQLite) shop [localShopId] to the online account [cloudId].
+  Future<void> linkLocalShop(int localShopId, String cloudId) async {
+    await _ensureTable();
+    final db = await DatabaseHelper.instance.database;
+    // An online account maps to one local shop on this phone.
+    await db.delete(_table, where: 'cloud_id = ? AND shop_id != ?', whereArgs: [cloudId, localShopId]);
+    await db.insert(
+      _table,
+      {'shop_id': localShopId, 'cloud_id': cloudId},
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  /// Local shop linked to the online account [cloudId], if any.
+  Future<int?> localShopIdForCloud(String cloudId) async {
+    await _ensureTable();
+    final db = await DatabaseHelper.instance.database;
+    final rows = await db.query(_table, where: 'cloud_id = ?', whereArgs: [cloudId], limit: 1);
+    return rows.isEmpty ? null : rows.first['shop_id'] as int;
+  }
+
+  /// Remove the link for a shop deleted on this phone.
+  Future<void> unlinkLocalShop(int localShopId) async {
+    await _ensureTable();
+    final db = await DatabaseHelper.instance.database;
+    await db.delete(_table, where: 'shop_id = ?', whereArgs: [localShopId]);
+    _lastSent.remove(localShopId);
+    _status.remove(localShopId);
+  }
+
+  /// Remember the account status reported by the server.
+  Future<void> recordStatus(int localShopId, String status, String reason) async {
+    await _ensureTable();
+    await _saveStatus(localShopId, ShopAccountStatus(status, reason));
+  }
+
+  /// Send [mainShop]'s details to its online account. Best effort: silently
+  /// does nothing when offline or when [mainShop] isn't the signed-in shop.
   Future<void> ensureRegistered(Shop mainShop) async {
-    if (!SupabaseConfig.isReady || mainShop.id == null || mainShop.isBranch) return;
+    final token = ShopAuthService.instance.sessionToken;
+    if (!SupabaseConfig.isReady || token == null || mainShop.id == null || mainShop.isBranch) return;
     try {
-      final cloudId = await _getOrCreateCloudId(mainShop.id!);
-      await _push(mainShop, cloudId);
+      final cloudId = await _getCloudId(mainShop.id!);
+      if (cloudId == null || cloudId != ShopAuthService.instance.cloudShopId) return;
+      await _push(mainShop, token);
     } catch (e) {
-      debugPrint('Shop directory registration skipped: $e');
+      debugPrint('Shop directory update skipped: $e');
     }
   }
 
-  Future<void> _push(Shop shop, String cloudId) async {
+  Future<void> _push(Shop shop, String token) async {
     final branches = await DatabaseHelper.instance.getBranches(shop.id!);
     final params = {
-      'p_id': cloudId,
+      'p_token': token,
       'p_name': shop.name,
       'p_owner_name': shop.ownerName,
-      'p_phone': shop.phone,
       'p_location': shop.location,
       'p_currency': shop.currency,
       'p_branch_count': branches.length,
-      'p_registered_at': shop.createdAt.toUtc().toIso8601String(),
       'p_app_version': AppInfo.version,
       'p_branch_names': [for (final b in branches) b.name],
-      'p_password': '',
     };
     final signature = params.toString();
-    // Re-send at least every sync cycle once per session for fresh status,
-    // but skip identical payloads within the same session.
+    // Skip identical payloads within the same app session.
     if (_lastSent[shop.id!] == signature && _status.containsKey(shop.id!)) return;
 
     final result = await SupabaseConfig.client
         .rpc('register_shop', params: params)
         .timeout(const Duration(seconds: 8));
+    if (result is! Map) return;
+    if (result['signed_out'] == true) {
+      // The session was ended (password changed, or signed out elsewhere).
+      await ShopAuthService.instance.handleSessionEnded(result['error'] as String?);
+      return;
+    }
     _lastSent[shop.id!] = signature;
-    if (result is Map) {
+    if (result['success'] == true) {
       await _saveStatus(shop.id!, ShopAccountStatus(
         result['status'] as String? ?? 'unverified',
         result['reason'] as String? ?? '',
@@ -171,117 +192,21 @@ class ShopDirectoryService extends ChangeNotifier {
     if (old?.status != status.status || old?.reason != status.reason) notifyListeners();
   }
 
-  /// Refresh every registered shop's details and account status (and remove
-  /// shops that were deleted on this phone). Called by the background sync.
+  /// Refresh the signed-in shop's details and account status. Called by the
+  /// background sync.
   Future<void> syncAll() async {
-    if (!SupabaseConfig.isReady) return;
+    final token = ShopAuthService.instance.sessionToken;
+    final cloudId = ShopAuthService.instance.cloudShopId;
+    if (!SupabaseConfig.isReady || token == null || cloudId == null) return;
     try {
-      await _ensureTable();
-      final db = await DatabaseHelper.instance.database;
-      final rows = await db.query(_table);
-      for (final row in rows) {
-        final shopId = row['shop_id'] as int;
-        final cloudId = row['cloud_id'] as String;
-        final shop = await DatabaseHelper.instance.getShopById(shopId);
-        if (shop == null) {
-          await SupabaseConfig.client
-              .rpc('deregister_shop', params: {'p_id': cloudId})
-              .timeout(const Duration(seconds: 8));
-          await db.delete(_table, where: 'shop_id = ?', whereArgs: [shopId]);
-          _lastSent.remove(shopId);
-          _status.remove(shopId);
-        } else {
-          _lastSent.remove(shopId); // always refresh: picks up status changes
-          await _push(shop, cloudId);
-        }
-      }
+      final localId = await localShopIdForCloud(cloudId);
+      if (localId == null) return;
+      final shop = await DatabaseHelper.instance.getShopById(localId);
+      if (shop == null) return;
+      _lastSent.remove(localId); // always refresh: picks up status changes
+      await _push(shop, token);
     } catch (e) {
       debugPrint('Shop directory sync skipped: $e');
     }
-  }
-
-  /// Register a new shop account online with Supabase.
-  /// Authentication and registration happen on Supabase database.
-  Future<Map<String, dynamic>> registerOnline({
-    required String name,
-    required String ownerName,
-    required String phone,
-    required String location,
-    required String currency,
-    required String password,
-  }) async {
-    if (!SupabaseConfig.isReady) {
-      return {
-        'success': false,
-        'error': 'Online database is not configured. Connect to the internet to register your shop.',
-      };
-    }
-    try {
-      final cloudId = _newUuid();
-      final res = await SupabaseConfig.client.rpc('register_shop', params: {
-        'p_id': cloudId,
-        'p_name': name.trim(),
-        'p_owner_name': ownerName.trim(),
-        'p_phone': phone.trim(),
-        'p_location': location.trim(),
-        'p_currency': currency.trim(),
-        'p_branch_count': 0,
-        'p_app_version': AppInfo.version,
-        'p_branch_names': <String>[],
-        'p_password': password.trim(),
-      }).timeout(const Duration(seconds: 10));
-
-      if (res is Map) {
-        final map = Map<String, dynamic>.from(res);
-        if (map['success'] == false) {
-          return map;
-        }
-        map['cloud_id'] = cloudId;
-        return {'success': true, 'shop': map, 'cloud_id': cloudId};
-      }
-      return {'success': false, 'error': 'Invalid response from server.'};
-    } catch (e) {
-      return {'success': false, 'error': 'Could not reach server: $e'};
-    }
-  }
-
-  /// Authenticate a shop account online against Supabase.
-  /// If successful, returns `{'success': true, 'shop': Map}`.
-  Future<Map<String, dynamic>> loginOnline({
-    required String name,
-    required String phone,
-    required String password,
-  }) async {
-    if (!SupabaseConfig.isReady) {
-      return {
-        'success': false,
-        'error': 'Online database is not configured. Please connect to the internet to log in.',
-      };
-    }
-    try {
-      final res = await SupabaseConfig.client.rpc('shop_login', params: {
-        'p_name': name.trim(),
-        'p_phone': phone.trim(),
-        'p_password': password,
-      }).timeout(const Duration(seconds: 10));
-
-      if (res is Map) {
-        return Map<String, dynamic>.from(res);
-      }
-      return {'success': false, 'error': 'Invalid response from server'};
-    } catch (e) {
-      return {'success': false, 'error': 'Could not reach server. Check your internet connection.'};
-    }
-  }
-
-  /// Store cloud ID mapping for a local shop
-  Future<void> associateCloudId(int localShopId, String cloudId) async {
-    await _ensureTable();
-    final db = await DatabaseHelper.instance.database;
-    await db.insert(
-      _table,
-      {'shop_id': localShopId, 'cloud_id': cloudId},
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
   }
 }

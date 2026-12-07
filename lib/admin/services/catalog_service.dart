@@ -460,11 +460,17 @@ class CatalogService {
   // ── Shops directory (administrative details only) ───────────────────────
 
   Future<List<Map<String, dynamic>>> getShops() async {
-    final rows = await _db.from('shops').select().order('name', ascending: true);
+    // Sign-in secrets (password hash, lockout) aren't readable by admins.
+    final rows = await _db
+        .from('shops')
+        .select('id, name, owner_name, phone, location, currency, branch_count, registered_at, '
+            'last_seen_at, status, status_reason, verified_at, plan, billing_status, paid_until, '
+            'app_version, branch_names')
+        .order('name', ascending: true);
     return List<Map<String, dynamic>>.from(rows);
   }
 
-  Future<int> getShopsCount() => _db.from('shops').count(CountOption.exact);
+  Future<int> getShopsCount() => _db.from('shops').select('id').count(CountOption.exact).then((r) => r.count);
 
   /// Number of product requests each shop has sent, keyed by shop id.
   Future<Map<String, int>> getRequestCountsByShop() async {
