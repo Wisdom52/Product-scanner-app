@@ -3,8 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import '../../../models/product.dart';
 import '../../services/catalog_service.dart';
-import '../../../services/database_helper.dart';
 import '../../../theme/app_colors.dart';
+import '../products/product_form_dialog.dart';
 import 'product_detail_sheet.dart';
 import 'product_registration_sheet.dart';
 
@@ -87,10 +87,10 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
 
       if (existingProduct != null) {
         // Step 4: Existing Product matched in SQLite
-        await DatabaseHelper.instance.logScan(
+        await CatalogService.instance.logScan(
           barcode: barcode,
           productName: existingProduct.name,
-          isMatched: true,
+          matched: true,
         );
         widget.onDatabaseChanged?.call();
 
@@ -103,10 +103,10 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
         );
       } else {
         // Step 5: Unmapped Barcode -> Automatically display 5-field registration form
-        await DatabaseHelper.instance.logScan(
+        await CatalogService.instance.logScan(
           barcode: barcode,
           productName: null,
-          isMatched: false,
+          matched: false,
         );
         widget.onDatabaseChanged?.call();
 
@@ -126,8 +126,8 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
   }
 
   Future<void> _editProduct(Product product) async {
-    // Navigate or show editor
-    widget.onDatabaseChanged?.call();
+    final updated = await ProductFormDialog.show(context, product: product);
+    if (updated != null) widget.onDatabaseChanged?.call();
   }
 
   void _showManualBarcodeDialog() {

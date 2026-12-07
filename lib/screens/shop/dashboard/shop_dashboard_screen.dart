@@ -8,6 +8,9 @@ import '../../../services/database_helper.dart';
 import '../../../theme/app_colors.dart';
 import '../account/shop_dialogs.dart';
 import '../receipt_dialog.dart';
+import '../requests/shop_requests_sheet.dart';
+import '../../../services/shop_directory_service.dart';
+import '../../../services/remote_catalog_service.dart';
 
 class ShopDashboardScreen extends StatefulWidget {
   final Shop shop;
@@ -92,6 +95,47 @@ class ShopDashboardScreenState extends State<ShopDashboardScreen> {
     if (ok == true) AppModeService.instance.signOut();
   }
 
+  /// Shown when the StockPulse admin suspended or deactivated this shop.
+  Widget _accountNotice() {
+    final status = ShopDirectoryService.instance.statusFor(widget.shop);
+    if (status == null || !status.isBlocked) return const SizedBox.shrink();
+    final deactivated = status.status == 'deactivated';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.tagRedBg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.tagRedText.withValues(alpha: 0.25)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.block_rounded, color: AppColors.tagRedText, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  deactivated ? 'Account deactivated' : 'Online services suspended',
+                  style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.tagRedText),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '${status.reason.isNotEmpty ? '${status.reason}. ' : ''}'
+                  'You can keep selling and managing stock on this phone, but catalog lookups and product '
+                  'requests are paused. Contact StockPulse support.',
+                  style: const TextStyle(fontSize: 12.5, color: AppColors.tagRedText, height: 1.4),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showMerchantMenu() {
     final modeService = AppModeService.instance;
     final isBranch = widget.shop.isBranch;
@@ -159,6 +203,18 @@ class ShopDashboardScreenState extends State<ShopDashboardScreen> {
                     CreateBranchDialog.show(context, mainShop);
                   },
                 ),
+              ValueListenableBuilder<int>(
+                valueListenable: RemoteCatalogService.instance.unseenAnswers,
+                builder: (_, unseen, __) => ListTile(
+                  leading: const Icon(Icons.inbox_outlined, color: AppColors.emeraldPrimary),
+                  title: const Text('My Product Requests', style: TextStyle(fontWeight: FontWeight.w600)),
+                  trailing: unseen > 0 ? Badge(label: Text('$unseen'), backgroundColor: AppColors.error) : null,
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    ShopRequestsSheet.show(context, mainShop ?? widget.shop);
+                  },
+                ),
+              ),
               ListTile(
                 leading: const Icon(Icons.settings_outlined, color: AppColors.textPrimary),
                 title: const Text('Shop Settings & Profile', style: TextStyle(fontWeight: FontWeight.w600)),
@@ -262,22 +318,32 @@ class ShopDashboardScreenState extends State<ShopDashboardScreen> {
           // Profile / Settings Button
           GestureDetector(
             onTap: _showMerchantMenu,
-            child: Container(
-              margin: const EdgeInsets.only(right: 14),
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(color: AppColors.emeraldPrimary.withValues(alpha: 0.3), width: 1.5),
-                color: AppColors.shopBgLight,
+            child: ValueListenableBuilder<int>(
+              valueListenable: RemoteCatalogService.instance.unseenAnswers,
+              builder: (_, unseen, child) => Badge(
+                isLabelVisible: unseen > 0,
+                smallSize: 10,
+                backgroundColor: AppColors.error,
+                offset: const Offset(-12, 2),
+                child: child,
               ),
-              child: Center(
-                child: Text(
-                  ownerGreeting.isNotEmpty ? ownerGreeting[0].toUpperCase() : 'S',
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.emeraldPrimary,
+              child: Container(
+                margin: const EdgeInsets.only(right: 14),
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: AppColors.emeraldPrimary.withValues(alpha: 0.3), width: 1.5),
+                  color: AppColors.shopBgLight,
+                ),
+                child: Center(
+                  child: Text(
+                    ownerGreeting.isNotEmpty ? ownerGreeting[0].toUpperCase() : 'S',
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.emeraldPrimary,
+                    ),
                   ),
                 ),
               ),
@@ -296,6 +362,10 @@ class ShopDashboardScreenState extends State<ShopDashboardScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    ListenableBuilder(
+                      listenable: ShopDirectoryService.instance,
+                      builder: (_, __) => _accountNotice(),
+                    ),
                     // ── 1. Greeting ──────────────────────────────────────
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -911,7 +981,8 @@ class ShopDashboardScreenState extends State<ShopDashboardScreen> {
                               shrinkWrap: true,
                               physics: const NeverScrollableScrollPhysics(),
                               itemCount: _recentSales.length,
-                              separatorBuilder: (_, __) => const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+                              separatorBuilder: (_, __) =>
+                                  const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
                               itemBuilder: (ctx, i) {
                                 final s = _recentSales[i];
                                 return _buildSaleItem(s, cur);

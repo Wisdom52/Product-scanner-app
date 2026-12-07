@@ -9,6 +9,7 @@ class EmptyStateWidget extends StatelessWidget {
   final String? actionLabel;
   final VoidCallback? onAction;
   final Color accentColor;
+  final IconData actionIcon;
 
   const EmptyStateWidget({
     super.key,
@@ -18,6 +19,7 @@ class EmptyStateWidget extends StatelessWidget {
     this.actionLabel,
     this.onAction,
     this.accentColor = AppColors.adminPrimary,
+    this.actionIcon = Icons.add,
   });
 
   @override
@@ -58,7 +60,7 @@ class EmptyStateWidget extends StatelessWidget {
               const SizedBox(height: 24),
               ElevatedButton.icon(
                 onPressed: onAction,
-                icon: const Icon(Icons.add, size: 18),
+                icon: Icon(actionIcon, size: 18),
                 label: Text(actionLabel!),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: accentColor,

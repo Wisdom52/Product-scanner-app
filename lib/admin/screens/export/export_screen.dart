@@ -1,8 +1,10 @@
 import 'package:cross_file/cross_file.dart';
 import 'package:flutter/material.dart';
+import '../../services/admin_auth_service.dart';
 import '../../services/catalog_service.dart';
 import '../../../services/export_service.dart';
 import '../../../theme/app_colors.dart';
+import '../../widgets/admin_ui.dart';
 import '../products/product_import_dialog.dart';
 
 class ExportScreen extends StatefulWidget {
@@ -58,6 +60,7 @@ class _ExportScreenState extends State<ExportScreen> {
         _lastExportedType = 'CSV';
         _isExporting = false;
       });
+      AdminAuthService.instance.logAction('export.catalog_csv', 'export', summary: file.name);
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -107,6 +110,7 @@ class _ExportScreenState extends State<ExportScreen> {
         _lastExportedType = 'JSON';
         _isExporting = false;
       });
+      AdminAuthService.instance.logAction('export.catalog_json', 'export', summary: file.name);
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -157,6 +161,7 @@ class _ExportScreenState extends State<ExportScreen> {
         _lastExportedType = 'Shops Directory CSV';
         _isExporting = false;
       });
+      AdminAuthService.instance.logAction('export.shops_csv', 'export', summary: file.name);
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -195,384 +200,187 @@ class _ExportScreenState extends State<ExportScreen> {
     }
   }
 
+  void _openImporter() => ProductImportDialog.show(context, onImportCompleted: () {
+        AdminAuthService.instance.logAction('import.products', 'export', summary: 'Bulk product import');
+        _loadStats();
+      });
+
+  bool get _canImport => AdminAuthService.instance.canEditCatalog;
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.white,
-      appBar: AppBar(
-        title: const Text(
-          'Data Sync & Backup',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Import external products',
-            icon: const Icon(Icons.file_download_outlined, size: 22),
-            onPressed: () => ProductImportDialog.show(
-              context,
-              onImportCompleted: () => _loadStats(),
-            ),
-          ),
-        ],
-      ),
+    final compact = AdminBreakpoints.isCompact(context);
+    return AdminPage(
+      title: 'Backup & Data',
+      subtitle: 'Export the master catalog and shops directory, or bulk-import products',
+      onRefresh: _loadStats,
+      actions: [
+        AdminButton(label: 'Refresh', icon: Icons.refresh_rounded, onPressed: _loadStats),
+        if (_canImport)
+          AdminButton(label: 'Import Products', icon: Icons.upload_file_rounded, primary: true, onPressed: _openImporter),
+      ],
+      compactActions: [
+        if (_canImport)
+          IconButton(tooltip: 'Import products', icon: const Icon(Icons.upload_file_rounded), onPressed: _openImporter),
+      ],
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator(color: AppColors.primary))
-          : SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Overview Telemetry Card
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(20),
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [
-                          AppColors.tagCoralBg.withValues(alpha: 0.6),
-                          Colors.white,
-                          AppColors.tagAmberBg.withValues(alpha: 0.4),
-                        ],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: AppColors.primary.withValues(alpha: 0.2)),
+          ? const Padding(
+              padding: EdgeInsets.symmetric(vertical: 120),
+              child: Center(child: CircularProgressIndicator(color: AppColors.emeraldPrimary)),
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                AdminGrid(
+                  minTileWidth: compact ? 150 : 220,
+                  maxColumns: 3,
+                  spacing: compact ? 12 : 16,
+                  children: [
+                    KpiCard(
+                      label: 'Products',
+                      value: '$_totalProducts',
+                      footnote: 'Rows in a catalog export',
+                      icon: Icons.inventory_2_rounded,
+                      color: AppColors.emeraldPrimary,
+                      dense: compact,
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Row(
-                              children: const [
-                                Icon(Icons.storage_rounded, size: 18, color: AppColors.primary),
-                                SizedBox(width: 6),
-                                Text(
-                                  'DATABASE TELEMETRY',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w800,
-                                    color: AppColors.primary,
-                                    letterSpacing: 0.8,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(9999),
-                                border: Border.all(color: AppColors.borderDefault),
-                              ),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 6,
-                                    height: 6,
-                                    decoration: const BoxDecoration(
-                                      color: AppColors.tagGreenText,
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  const Text(
-                                    'OFFLINE READY',
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w700,
-                                      color: AppColors.tagGreenText,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'Export Product Database',
-                          style: TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w800,
-                            color: AppColors.textPrimary,
-                            letterSpacing: -0.3,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Save a portable snapshot of all products for backup, offline storage, or spreadsheet use.',
-                          style: TextStyle(fontSize: 12, color: AppColors.textSecondary, height: 1.4),
-                        ),
-                        const SizedBox(height: 16),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _buildTelemetryChip('$_totalProducts', 'Products'),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: _buildTelemetryChip('$_totalCategories', 'Categories'),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: _buildTelemetryChip('$_totalShops', 'Shops'),
-                            ),
-                          ],
-                        ),
-                      ],
+                    KpiCard(
+                      label: 'Categories',
+                      value: '$_totalCategories',
+                      footnote: 'Distinct product groups',
+                      icon: Icons.category_rounded,
+                      color: AppColors.tagVioletText,
+                      dense: compact,
                     ),
-                  ),
-
-                  const SizedBox(height: 24),
-
-                  const Text(
-                    'IMPORT EXTERNAL PRODUCTS',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.textSecondary,
-                      letterSpacing: 0.6,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-
-                  // Import External Products Card
-                  Container(
-                    padding: const EdgeInsets.all(18),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: AppColors.primary.withValues(alpha: 0.3), width: 1.5),
-                      boxShadow: const [
-                        BoxShadow(
-                          color: Color.fromRGBO(19, 27, 46, 0.02),
-                          blurRadius: 8,
-                          offset: Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              width: 44,
-                              height: 44,
-                              decoration: BoxDecoration(
-                                color: AppColors.tagCoralBg,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: const Icon(Icons.file_download_outlined, color: AppColors.primary, size: 24),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Text(
-                                    'Import External Catalog',
-                                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: AppColors.tagCoralBg,
-                                      borderRadius: BorderRadius.circular(6),
-                                    ),
-                                    child: const Text(
-                                      'CSV / JSON Ingestion',
-                                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppColors.primary),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'Bulk import external FMCG products into the master SQLite database from device storage (.csv, .json) or clipboard text with duplicate resolution.',
-                          style: TextStyle(fontSize: 12, color: AppColors.textSecondary, height: 1.4),
-                        ),
-                        const SizedBox(height: 16),
-                        SizedBox(
-                          width: double.infinity,
-                          child: ElevatedButton.icon(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: AppColors.primary,
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                            ),
-                            onPressed: () => ProductImportDialog.show(
-                              context,
-                              onImportCompleted: () => _loadStats(),
-                            ),
-                            icon: const Icon(Icons.upload_file_rounded, size: 18),
-                            label: const Text('Open Product Importer', style: TextStyle(fontWeight: FontWeight.w700)),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: 24),
-
-                  const Text(
-                    'EXPORT FORMATS',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.textSecondary,
-                      letterSpacing: 0.6,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-
-                  // Option 1: CSV Spreadsheet (.csv)
-                  _buildFormatCard(
-                    icon: Icons.table_chart_outlined,
-                    iconBg: AppColors.tagCoralBg,
-                    iconColor: AppColors.primary,
-                    title: 'CSV Spreadsheet (.csv)',
-                    badge: 'RFC 4180',
-                    badgeBg: AppColors.surfaceContainerLow,
-                    badgeText: AppColors.textPrimary,
-                    description: 'Tabular spreadsheet with all 5 product fields. Opens directly in Microsoft Excel, Google Sheets, or LibreOffice.',
-                    onExport: () => _exportCsv(shareImmediately: false),
-                    onShare: () => _exportCsv(shareImmediately: true),
-                    buttonColor: AppColors.primary,
-                  ),
-
-                  const SizedBox(height: 16),
-
-                  // Option 2: JSON Backup (.json)
-                  _buildFormatCard(
-                    icon: Icons.code_rounded,
-                    iconBg: AppColors.tagVioletBg,
-                    iconColor: AppColors.secondary,
-                    title: 'JSON Database Backup (.json)',
-                    badge: 'Full Schema',
-                    badgeBg: AppColors.tagVioletBg,
-                    badgeText: AppColors.secondary,
-                    description: 'Structured raw JSON export containing all fields and timestamps for developer migration or database restoration.',
-                    onExport: () => _exportJson(shareImmediately: false),
-                    onShare: () => _exportJson(shareImmediately: true),
-                    buttonColor: AppColors.secondary,
-                  ),
-
-                  const SizedBox(height: 16),
-
-                  // Option 3: Shops Directory (.csv)
-                  _buildFormatCard(
-                    icon: Icons.storefront_outlined,
-                    iconBg: AppColors.tagAmberBg,
-                    iconColor: AppColors.tagAmberText,
-                    title: 'Shops Directory (.csv)',
-                    badge: 'Multi-Shop',
-                    badgeBg: AppColors.tagAmberBg,
-                    badgeText: AppColors.tagAmberText,
-                    description: 'Directory of registered shops: owner contacts, locations, currency, branches and product requests sent. Shop sales and stock stay private.',
-                    onExport: () => _exportShopsCsv(shareImmediately: false),
-                    onShare: () => _exportShopsCsv(shareImmediately: true),
-                    buttonColor: AppColors.tagAmberText,
-                  ),
-
-                  const SizedBox(height: 24),
-
-                  // Last Export summary if available
-                  if (_lastExportedFile != null) ...[
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: AppColors.surfaceContainerLow,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: AppColors.borderDefault),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Row(
-                                children: [
-                                  const Icon(Icons.file_present_rounded, color: AppColors.primary, size: 20),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    'Last Generated $_lastExportedType',
-                                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                                  ),
-                                ],
-                              ),
-                              ElevatedButton.icon(
-                                style: ElevatedButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                                ),
-                                icon: const Icon(Icons.share_rounded, size: 16),
-                                label: const Text('Share File', style: TextStyle(fontSize: 12)),
-                                onPressed: () {
-                                  ExportService.instance.shareFile(_lastExportedFile!);
-                                },
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            _lastExportedFile!.name,
-                            style: const TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: 10,
-                              color: AppColors.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
+                    KpiCard(
+                      label: 'Shops',
+                      value: '$_totalShops',
+                      footnote: 'Rows in a directory export',
+                      icon: Icons.storefront_rounded,
+                      color: AppColors.amberDark,
+                      dense: compact,
                     ),
                   ],
-
-                  const SizedBox(height: 32),
-                ],
-              ),
+                ),
+                const SizedBox(height: 28),
+                _sectionLabel('Export formats'),
+                const SizedBox(height: 12),
+                AdminGrid(
+                  minTileWidth: 300,
+                  maxColumns: 3,
+                  children: [
+                    _buildFormatCard(
+                      icon: Icons.table_chart_outlined,
+                      iconBg: AppColors.shopBgLight,
+                      iconColor: AppColors.emeraldPrimary,
+                      title: 'Catalog Spreadsheet',
+                      badge: '.csv · RFC 4180',
+                      badgeBg: AppColors.surfaceContainerHigh,
+                      badgeText: AppColors.textSecondary,
+                      description: 'All products with their five catalog fields. Opens in Excel, Google Sheets or LibreOffice.',
+                      onExport: () => _exportCsv(shareImmediately: false),
+                      onShare: () => _exportCsv(shareImmediately: true),
+                      buttonColor: AppColors.emeraldPrimary,
+                    ),
+                    _buildFormatCard(
+                      icon: Icons.code_rounded,
+                      iconBg: AppColors.tagVioletBg,
+                      iconColor: AppColors.tagVioletText,
+                      title: 'Catalog Backup',
+                      badge: '.json · Full schema',
+                      badgeBg: AppColors.tagVioletBg,
+                      badgeText: AppColors.tagVioletText,
+                      description: 'Every field and timestamp, for restoring the catalog or migrating it to another system.',
+                      onExport: () => _exportJson(shareImmediately: false),
+                      onShare: () => _exportJson(shareImmediately: true),
+                      buttonColor: AppColors.tagVioletText,
+                    ),
+                    _buildFormatCard(
+                      icon: Icons.storefront_outlined,
+                      iconBg: AppColors.tagAmberBg,
+                      iconColor: AppColors.tagAmberText,
+                      title: 'Shops Directory',
+                      badge: '.csv · Directory only',
+                      badgeBg: AppColors.tagAmberBg,
+                      badgeText: AppColors.tagAmberText,
+                      description: 'Owner contacts, locations, currency, branches and requests sent. Shop sales and stock stay private.',
+                      onExport: () => _exportShopsCsv(shareImmediately: false),
+                      onShare: () => _exportShopsCsv(shareImmediately: true),
+                      buttonColor: AppColors.tagAmberText,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 28),
+                _sectionLabel('Import & history'),
+                const SizedBox(height: 12),
+                AdminSplit(
+                  primaryFlex: 1,
+                  secondaryFlex: 1,
+                  breakpoint: 860,
+                  primary: _importCard(),
+                  secondary: _lastExportCard(),
+                ),
+              ],
             ),
     );
   }
 
-  Widget _buildTelemetryChip(String title, String subtitle) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.borderDefault),
-      ),
+  Widget _sectionLabel(String text) => Text(
+        text.toUpperCase(),
+        style: const TextStyle(
+          fontSize: 12, fontWeight: FontWeight.w700,
+          color: AppColors.textSecondary, letterSpacing: 0.6,
+        ),
+      );
+
+  Widget _importCard() {
+    return AdminCard(
+      title: 'Import External Catalog',
+      subtitle: 'CSV / JSON ingestion with duplicate handling',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            title,
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w800,
-              color: AppColors.textPrimary,
-            ),
+          const Text(
+            'Bulk add FMCG products to the master catalog from a .csv or .json file, or from pasted text. '
+            'Barcodes that already exist are skipped or updated, your choice.',
+            style: TextStyle(fontSize: 13, color: AppColors.textSecondary, height: 1.5),
           ),
-          const SizedBox(height: 2),
-          Text(
-            subtitle,
-            style: const TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w500,
-              color: AppColors.textMuted,
-            ),
+          const SizedBox(height: 16),
+          AdminButton(
+            label: _canImport ? 'Open Product Importer' : 'Catalog editors only',
+            icon: Icons.upload_file_rounded,
+            primary: true,
+            onPressed: _canImport ? _openImporter : null,
           ),
         ],
       ),
+    );
+  }
+
+  Widget _lastExportCard() {
+    final file = _lastExportedFile;
+    return AdminCard(
+      title: 'Last Export',
+      subtitle: 'Files generated during this session',
+      child: file == null
+          ? const AdminEmptyNote(icon: Icons.history_rounded, text: 'No exports yet. Choose a format above.')
+          : Row(
+              children: [
+                Container(
+                  width: 40, height: 40,
+                  decoration: BoxDecoration(color: AppColors.shopBgLight, borderRadius: BorderRadius.circular(10)),
+                  child: const Icon(Icons.file_present_rounded, color: AppColors.emeraldPrimary, size: 20),
+                ),
+                const SizedBox(width: 12),
+                Expanded(child: AdminCellText(file.name, secondary: _lastExportedType)),
+                const SizedBox(width: 12),
+                AdminButton(
+                  label: 'Share',
+                  icon: Icons.share_rounded,
+                  onPressed: () => ExportService.instance.shareFile(file),
+                ),
+              ],
+            ),
     );
   }
 
@@ -590,10 +398,10 @@ class _ExportScreenState extends State<ExportScreen> {
     required Color buttonColor,
   }) {
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.borderDefault, width: 1),
         boxShadow: const [
           BoxShadow(
@@ -651,13 +459,18 @@ class _ExportScreenState extends State<ExportScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 12),
-          Text(
-            description,
-            style: const TextStyle(
-              fontSize: 12,
-              color: AppColors.textSecondary,
-              height: 1.4,
+          const SizedBox(height: 14),
+          SizedBox(
+            height: 58,
+            child: Text(
+              description,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: AppColors.textSecondary,
+                height: 1.5,
+              ),
             ),
           ),
           const SizedBox(height: 16),
@@ -667,7 +480,7 @@ class _ExportScreenState extends State<ExportScreen> {
                 child: OutlinedButton.icon(
                   onPressed: _isExporting ? null : onExport,
                   icon: const Icon(Icons.download_rounded, size: 18),
-                  label: const Text('Save Local'),
+                  label: const Text('Download'),
                 ),
               ),
               const SizedBox(width: 10),
@@ -676,7 +489,7 @@ class _ExportScreenState extends State<ExportScreen> {
                   style: ElevatedButton.styleFrom(backgroundColor: buttonColor),
                   onPressed: _isExporting ? null : onShare,
                   icon: const Icon(Icons.share_rounded, size: 18),
-                  label: const Text('Share File'),
+                  label: const Text('Share'),
                 ),
               ),
             ],

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/shop.dart';
 import 'database_helper.dart';
+import 'shop_directory_service.dart';
 
 /// Global service managing shop-owner authentication state, the active Shop
 /// profile, and branch switching.
@@ -126,6 +127,7 @@ class AppModeService extends ChangeNotifier {
     String phone = '',
     String location = '',
     String currency = 'KES',
+    String? cloudId,
   }) async {
     final newShop = Shop(
       name: name,
@@ -138,6 +140,10 @@ class AppModeService extends ChangeNotifier {
 
     final id = await DatabaseHelper.instance.insertShop(newShop);
     final created = newShop.copyWith(id: id);
+
+    if (cloudId != null && cloudId.isNotEmpty) {
+      await ShopDirectoryService.instance.associateCloudId(id, cloudId);
+    }
 
     await refreshShops();
     _activeShop = created;

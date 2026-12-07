@@ -55,6 +55,14 @@ class DatabaseHelper {
           await db.execute('ALTER TABLE shops ADD COLUMN parent_id INTEGER;');
         } catch (_) {}
         try {
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS app_settings (
+              key TEXT PRIMARY KEY,
+              value TEXT
+            );
+          ''');
+        } catch (_) {}
+        try {
           await db.execute('ALTER TABLE shop_inventory ADD COLUMN discount_price REAL;');
         } catch (_) {}
         try {
@@ -79,6 +87,10 @@ class DatabaseHelper {
               created_at TEXT NOT NULL
             );
           ''');
+        } catch (_) {}
+        // 'new' = missing product, 'correction' = wrong details reported.
+        try {
+          await db.execute("ALTER TABLE product_requests ADD COLUMN kind TEXT DEFAULT 'new';");
         } catch (_) {}
         try {
           await db.execute('''
@@ -952,9 +964,25 @@ class DatabaseHelper {
       'shop_id': request['shop_id'] as int?,
       'shop_name': (request['shop_name'] as String? ?? '').trim(),
       'notes': (request['notes'] as String? ?? '').trim(),
+      'kind': request['kind'] as String? ?? 'new',
       'status': 'pending',
       'created_at': DateTime.now().toIso8601String(),
     });
+  }
+
+  // ==========================================
+  // --- Small key/value settings ---
+  // ==========================================
+
+  Future<String?> getSetting(String key) async {
+    final db = await instance.database;
+    final rows = await db.query('app_settings', where: 'key = ?', whereArgs: [key], limit: 1);
+    return rows.isEmpty ? null : rows.first['value'] as String?;
+  }
+
+  Future<void> setSetting(String key, String? value) async {
+    final db = await instance.database;
+    await db.insert('app_settings', {'key': key, 'value': value}, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
   /// Retrieve all pending product review requests

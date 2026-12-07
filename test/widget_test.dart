@@ -45,6 +45,7 @@ void main() {
       expect(map['name'], 'Test Mart');
       expect(map['owner_name'], 'Jane Doe');
       expect(map['currency'], 'KES');
+      expect(map.containsKey('password'), false); // SQLite never stores passwords
 
       final reconstructed = Shop.fromMap(map);
       expect(reconstructed.ownerName, 'Jane Doe');

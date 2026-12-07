@@ -1,21 +1,29 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../../models/product.dart';
-import '../../../models/scan_record.dart';
+import '../../../theme/app_colors.dart';
 import '../../services/admin_auth_service.dart';
 import '../../services/catalog_service.dart';
-import '../../../services/database_helper.dart';
-import '../../../theme/app_colors.dart';
+import '../main_shell.dart' show AdminPages;
+import '../../widgets/admin_ui.dart';
+import '../products/product_form_dialog.dart';
+import '../products/product_import_dialog.dart';
 import '../scan/product_detail_sheet.dart';
-import '../requests/product_requests_screen.dart';
 import '../scan/product_registration_sheet.dart';
 import '../scan/scan_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
-  /// Tabs: 0 Home · 1 Catalog · 2 Shops · 3 Backup
+  /// Navigate to a portal page (see AdminPages).
   final Function(int) onNavigateTab;
   final VoidCallback? onDatabaseChanged;
-  const DashboardScreen({super.key, required this.onNavigateTab, this.onDatabaseChanged});
+  final RequestsFeed feed;
+
+  const DashboardScreen({
+    super.key,
+    required this.onNavigateTab,
+    required this.feed,
+    this.onDatabaseChanged,
+  });
 
   @override
   State<DashboardScreen> createState() => DashboardScreenState();
@@ -24,10 +32,12 @@ class DashboardScreen extends StatefulWidget {
 class DashboardScreenState extends State<DashboardScreen> {
   int _totalProducts = 0;
   int _totalCategories = 0;
-  List<Product>    _recentProducts = [];
-  List<ScanRecord> _recentScans    = [];
+  int _totalShops = 0;
+  List<Product> _recentProducts = [];
+  List<AdminScan> _recentScans = [];
   bool _isLoading = true;
-  late final Stream<List<Map<String, dynamic>>> _requests = CatalogService.instance.watchRequests();
+
+  static final _dateFormat = DateFormat('d MMM yyyy');
 
   @override
   void initState() {
@@ -38,27 +48,47 @@ class DashboardScreenState extends State<DashboardScreen> {
   Future<void> refreshData() async {
     setState(() => _isLoading = true);
     try {
-      final p  = await CatalogService.instance.getTotalProductsCount();
-      final c  = await CatalogService.instance.getTotalCategoriesCount();
-      final rp = await CatalogService.instance.getRecentlyAddedProducts(limit: 6);
-      final rs = await DatabaseHelper.instance.getRecentlyScannedRecords(limit: 8);
-      if (mounted) setState(() {
-        _totalProducts = p; _totalCategories = c;
-        _recentProducts = rp; _recentScans = rs;
-        _isLoading = false;
-      });
+      final results = await Future.wait([
+        CatalogService.instance.getTotalProductsCount(),
+        CatalogService.instance.getTotalCategoriesCount(),
+        CatalogService.instance.getShopsCount(),
+        CatalogService.instance.getRecentlyAddedProducts(limit: 6),
+        CatalogService.instance.getRecentScans(limit: 6),
+      ]);
+      if (mounted) {
+        setState(() {
+          _totalProducts = results[0] as int;
+          _totalCategories = results[1] as int;
+          _totalShops = results[2] as int;
+          _recentProducts = results[3] as List<Product>;
+          _recentScans = results[4] as List<AdminScan>;
+          _isLoading = false;
+        });
+      }
     } catch (_) {
       if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  void _changed() {
+    refreshData();
+    widget.onDatabaseChanged?.call();
   }
 
   Future<void> _openByBarcode(String barcode) async {
     final product = await CatalogService.instance.getProductByBarcode(barcode);
     if (!mounted) return;
     if (product != null) {
-      await ProductDetailSheet.show(context, product: product, onDeleted: refreshData, onEdited: refreshData);
+      await ProductDetailSheet.show(
+        context,
+        product: product,
+        onDeleted: _changed,
+        onEdited: () async {
+          if (await ProductFormDialog.show(context, product: product) != null) _changed();
+        },
+      );
     } else {
-      await ProductRegistrationSheet.show(context, barcode: barcode, onProductSaved: refreshData);
+      await ProductRegistrationSheet.show(context, barcode: barcode, onProductSaved: _changed);
     }
   }
 
@@ -67,454 +97,164 @@ class DashboardScreenState extends State<DashboardScreen> {
     refreshData();
   }
 
-  Future<void> _confirmSignOut() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Sign out?'),
-        content: const Text('Return to the portal login screen?'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.error, foregroundColor: Colors.white),
-            child: const Text('Sign Out'),
-          ),
-        ],
-      ),
-    );
-    if (ok == true) AdminAuthService.instance.signOut();
+  Future<void> _addProduct() async {
+    if (await ProductFormDialog.show(context) != null) _changed();
+  }
+
+  void _import() => ProductImportDialog.show(context, onImportCompleted: _changed);
+
+  String _relative(DateTime t) {
+    final d = DateTime.now().difference(t);
+    if (d.inMinutes < 1) return 'just now';
+    if (d.inMinutes < 60) return '${d.inMinutes} min ago';
+    if (d.inHours < 24) return '${d.inHours} h ago';
+    if (d.inDays < 7) return '${d.inDays} d ago';
+    return _dateFormat.format(t);
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.background,
+    final compact = AdminBreakpoints.isCompact(context);
+    return AdminPage(
+      title: 'Dashboard',
+      subtitle: 'Master catalog overview · ${DateFormat('EEEE, d MMMM yyyy').format(DateTime.now())}',
+      onRefresh: refreshData,
+      actions: [
+        AdminButton(label: 'Refresh', icon: Icons.refresh_rounded, onPressed: refreshData),
+        if (AdminAuthService.instance.canEditCatalog) ...[
+          AdminButton(label: 'Add Product', icon: Icons.add_rounded, onPressed: _addProduct),
+          AdminButton(label: 'Scan Barcode', icon: Icons.qr_code_scanner_rounded, primary: true, onPressed: _openScanner),
+        ],
+      ],
+      compactActions: [
+        IconButton(tooltip: 'Scan', icon: const Icon(Icons.qr_code_scanner_rounded), onPressed: _openScanner),
+        IconButton(tooltip: 'Refresh', icon: const Icon(Icons.refresh_rounded), onPressed: refreshData),
+        IconButton(
+          tooltip: 'Sign out',
+          icon: const Icon(Icons.logout_rounded, color: AppColors.error),
+          onPressed: () => confirmAdminSignOut(context),
+        ),
+      ],
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator(color: AppColors.emeraldPrimary))
-          : RefreshIndicator(
-              color: AppColors.adminPrimary,
-              onRefresh: refreshData,
-              child: CustomScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                slivers: [
-                  // ── Sticky header ──────────────────────────────────────
-                  SliverAppBar(
-                    pinned: true,
-                    backgroundColor: Colors.white,
-                    elevation: 0,
-                    scrolledUnderElevation: 1,
-                    shadowColor: AppColors.borderDefault,
-                    toolbarHeight: 64,
-                    automaticallyImplyLeading: false,
-                    title: Row(
-                      children: [
-                        Container(
-                          width: 36, height: 36,
-                          decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                              colors: [AppColors.emeraldPrimary, AppColors.mintAccent],
-                              begin: Alignment.topLeft, end: Alignment.bottomRight,
-                            ),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: const Icon(Icons.qr_code_scanner_rounded, color: Colors.white, size: 18),
-                        ),
-                        const SizedBox(width: 10),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'StockPulse',
-                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900,
-                                  color: AppColors.textPrimary, letterSpacing: -0.3),
-                            ),
-                            Row(
-                              children: [
-                                Container(
-                                  width: 6, height: 6,
-                                  decoration: const BoxDecoration(
-                                    color: AppColors.green, shape: BoxShape.circle,
-                                  ),
-                                ),
-                                const SizedBox(width: 4),
-                                const Text(
-                                  'Admin · Online',
-                                  style: TextStyle(fontSize: 10, color: AppColors.textMuted,
-                                      fontWeight: FontWeight.w600),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                    actions: [
-                      StreamBuilder<List<Map<String, dynamic>>>(
-                        stream: _requests,
-                        builder: (context, snap) {
-                          final pending = (snap.data ?? const [])
-                              .where((r) => r['status'] == 'pending')
-                              .length;
-                          return Container(
-                            margin: const EdgeInsets.only(right: 4),
-                            decoration: BoxDecoration(
-                              color: AppColors.shopBgLight,
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: IconButton(
-                              tooltip: 'Product Requests',
-                              onPressed: () async {
-                                await ProductRequestsScreen.show(context);
-                                refreshData();
-                              },
-                              icon: Badge(
-                                isLabelVisible: pending > 0,
-                                label: Text('$pending'),
-                                backgroundColor: AppColors.error,
-                                child: const Icon(Icons.inbox_rounded, size: 20, color: AppColors.emeraldPrimary),
-                              ),
-                            ),
-                          );
-                        },
+          ? const Padding(
+              padding: EdgeInsets.symmetric(vertical: 120),
+              child: Center(child: CircularProgressIndicator(color: AppColors.emeraldPrimary)),
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ListenableBuilder(
+                  listenable: widget.feed,
+                  builder: (context, _) => AdminGrid(
+                    minTileWidth: compact ? 150 : 220,
+                    spacing: compact ? 12 : 16,
+                    children: [
+                      KpiCard(
+                        label: 'Catalog Products',
+                        value: NumberFormat.decimalPattern().format(_totalProducts),
+                        footnote: 'Shared with every shop',
+                        icon: Icons.inventory_2_rounded,
+                        color: AppColors.emeraldPrimary,
+                        dense: compact,
+                        onTap: () => widget.onNavigateTab(AdminPages.catalog),
                       ),
-                      Container(
-                        margin: const EdgeInsets.only(right: 4),
-                        decoration: BoxDecoration(
-                          color: AppColors.shopBgLight,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: IconButton(
-                          icon: const Icon(Icons.refresh_rounded, size: 20, color: AppColors.emeraldPrimary),
-                          onPressed: refreshData, tooltip: 'Refresh',
-                        ),
+                      KpiCard(
+                        label: 'Categories',
+                        value: '$_totalCategories',
+                        footnote: 'Distinct product groups',
+                        icon: Icons.category_rounded,
+                        color: AppColors.tagVioletText,
+                        dense: compact,
+                        onTap: () => widget.onNavigateTab(AdminPages.catalog),
                       ),
-                      Container(
-                        margin: const EdgeInsets.only(right: 12),
-                        decoration: BoxDecoration(
-                          color: AppColors.errorBg,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: IconButton(
-                          icon: const Icon(Icons.logout_rounded, size: 20, color: AppColors.error),
-                          onPressed: _confirmSignOut, tooltip: 'Sign Out',
-                        ),
+                      KpiCard(
+                        label: 'Registered Shops',
+                        value: '$_totalShops',
+                        footnote: 'Merchant accounts',
+                        icon: Icons.storefront_rounded,
+                        color: AppColors.amberDark,
+                        dense: compact,
+                        onTap: () => widget.onNavigateTab(AdminPages.shops),
+                      ),
+                      KpiCard(
+                        label: 'Pending Requests',
+                        value: '${widget.feed.pendingCount}',
+                        footnote: widget.feed.pendingCount == 0 ? 'All caught up' : 'Awaiting your review',
+                        icon: Icons.inbox_rounded,
+                        color: widget.feed.pendingCount == 0 ? AppColors.green : AppColors.error,
+                        dense: compact,
+                        onTap: () => widget.onNavigateTab(AdminPages.requests),
                       ),
                     ],
                   ),
-
-                  // ── Content ────────────────────────────────────────────
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-                    sliver: SliverList(
-                      delegate: SliverChildListDelegate([
-
-                        // Welcome banner
-                        Container(
-                          padding: const EdgeInsets.all(20),
-                          decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                              colors: [Color(0xFF004D47), Color(0xFF0F766E)],
-                              begin: Alignment.topLeft, end: Alignment.bottomRight,
-                            ),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Text(
-                                      'Master Catalog',
-                                      style: TextStyle(
-                                        fontSize: 20, fontWeight: FontWeight.w800,
-                                        color: Colors.white, letterSpacing: -0.4,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      '$_totalProducts products across $_totalCategories categories',
-                                      style: const TextStyle(fontSize: 12, color: Colors.white60),
-                                    ),
-                                    const SizedBox(height: 14),
-                                    GestureDetector(
-                                      onTap: _openScanner,
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                                        decoration: BoxDecoration(
-                                          color: AppColors.emeraldPrimary,
-                                          borderRadius: BorderRadius.circular(10),
-                                        ),
-                                        child: const Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Icon(Icons.qr_code_scanner_rounded, color: Colors.white, size: 16),
-                                            SizedBox(width: 6),
-                                            Text('Quick Scan',
-                                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Colors.white)),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              const Icon(Icons.storage_rounded, size: 60, color: Colors.white12),
-                            ],
-                          ),
-                        ),
-
-                        const SizedBox(height: 20),
-
-                        // Stats row
-                        Row(
-                          children: [
-                            Expanded(child: _statCard(
-                              label: 'Products', value: '$_totalProducts',
-                              icon: Icons.inventory_2_rounded,
-                              color: AppColors.emeraldPrimary, bg: AppColors.shopBgLight,
-                              onTap: () => widget.onNavigateTab(1),
-                            )),
-                            const SizedBox(width: 12),
-                            Expanded(child: _statCard(
-                              label: 'Categories', value: '$_totalCategories',
-                              icon: Icons.category_rounded,
-                              color: AppColors.shopPrimary, bg: AppColors.shopBgLight,
-                            )),
-                          ],
-                        ),
-
-                        const SizedBox(height: 20),
-
-                        // Quick action grid
-                        GridView.count(
-                          crossAxisCount: 4,
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          crossAxisSpacing: 10,
-                          mainAxisSpacing: 10,
-                          childAspectRatio: 0.9,
-                          children: [
-                            _quickAction(Icons.qr_code_scanner_rounded, 'Scan', AppColors.emeraldPrimary, _openScanner),
-                            _quickAction(Icons.inventory_2_rounded, 'Catalog', AppColors.shopPrimary, () => widget.onNavigateTab(1)),
-                            _quickAction(Icons.storefront_rounded, 'Shops', AppColors.amber, () => widget.onNavigateTab(2)),
-                            _quickAction(Icons.backup_rounded, 'Backup', AppColors.green, () => widget.onNavigateTab(3)),
-                          ],
-                        ),
-
-                        const SizedBox(height: 28),
-
-                        // Recently added
-                        _sectionHeader('Recently Added', 'View All', () => widget.onNavigateTab(1)),
-                        const SizedBox(height: 10),
-                        if (_recentProducts.isEmpty)
-                          _emptyCard('No products yet. Tap "Scan" to add your first product.')
-                        else
-                          SizedBox(
-                            height: 148,
-                            child: ListView.separated(
-                              scrollDirection: Axis.horizontal,
-                              itemCount: _recentProducts.length,
-                              separatorBuilder: (_, __) => const SizedBox(width: 10),
-                              itemBuilder: (ctx, i) => _productCard(_recentProducts[i]),
-                            ),
-                          ),
-
-                        const SizedBox(height: 28),
-
-                        // Scan history
-                        _sectionHeader('Scan History', '', null),
-                        const SizedBox(height: 10),
-                        if (_recentScans.isEmpty)
-                          _emptyCard('No scans yet. Aim the camera at a barcode to start.')
-                        else
-                          ...List.generate(_recentScans.length, (i) => _scanRow(_recentScans[i])),
-                      ]),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-    );
-  }
-
-  // ── Helpers ──────────────────────────────────────────────────────────────
-
-  Widget _statCard({
-    required String label, required String value, required IconData icon,
-    required Color color, required Color bg, VoidCallback? onTap,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: AppColors.borderDefault),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 40, height: 40,
-              decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(10)),
-              child: Icon(icon, color: color, size: 20),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(value,
-                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: color, letterSpacing: -0.5)),
-                  Text(label, style: const TextStyle(fontSize: 11, color: AppColors.textMuted, fontWeight: FontWeight.w500)),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _quickAction(IconData icon, String label, Color color, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: color.withValues(alpha: 0.15)),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, color: color, size: 26),
-            const SizedBox(height: 6),
-            Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color)),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _sectionHeader(String title, String action, VoidCallback? onAction) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.textPrimary)),
-        if (action.isNotEmpty && onAction != null)
-          GestureDetector(
-            onTap: onAction,
-            child: Text(action,
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.emeraldPrimary)),
-          ),
-      ],
-    );
-  }
-
-  Widget _productCard(Product p) {
-    return GestureDetector(
-      onTap: () => _openByBarcode(p.barcode),
-      child: Container(
-        width: 200,
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: AppColors.borderDefault),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: AppColors.shopBgLight,
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: Text(p.category,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppColors.emeraldPrimary)),
-            ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(p.brand.toUpperCase(),
-                    style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700,
-                        color: AppColors.textMuted, letterSpacing: 0.5)),
-                const SizedBox(height: 2),
-                Text(p.name, maxLines: 2, overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
-                        color: AppColors.textPrimary, height: 1.2)),
-              ],
-            ),
-            Row(
-              children: [
-                const Icon(Icons.qr_code, size: 13, color: AppColors.textMuted),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: Text(p.barcode, maxLines: 1, overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontFamily: 'monospace', fontSize: 10,
-                          color: AppColors.textSecondary)),
                 ),
+                SizedBox(height: compact ? 16 : 20),
+                AdminSplit(equalHeight: true, primary: _pendingRequestsCard(), secondary: _quickActionsCard()),
+                const SizedBox(height: 16),
+                AdminSplit(equalHeight: true, primary: _recentProductsCard(compact), secondary: _scanHistoryCard()),
               ],
             ),
-          ],
-        ),
-      ),
     );
   }
 
-  Widget _scanRow(ScanRecord s) {
-    return GestureDetector(
-      onTap: () => _openByBarcode(s.barcode),
+  // ── Cards ─────────────────────────────────────────────────────────────────
+
+  Widget _pendingRequestsCard() {
+    return ListenableBuilder(
+      listenable: widget.feed,
+      builder: (context, _) {
+        final pending = widget.feed.withStatus('pending');
+        return AdminCard(
+          title: 'Pending Product Requests',
+          subtitle: 'Products shops scanned that are not yet in the catalog',
+          trailing: TextButton(onPressed: () => widget.onNavigateTab(AdminPages.requests), child: const Text('View all')),
+          padding: EdgeInsets.zero,
+          child: widget.feed.isLoading
+              ? const Padding(
+                  padding: EdgeInsets.all(32),
+                  child: Center(child: CircularProgressIndicator(color: AppColors.emeraldPrimary)),
+                )
+              : widget.feed.error != null
+                  ? const AdminEmptyNote(icon: Icons.cloud_off_rounded, text: 'Could not load requests.')
+                  : pending.isEmpty
+                      ? const AdminEmptyNote(icon: Icons.task_alt_rounded, text: 'No requests waiting. You are all caught up.')
+                      : Column(children: [for (final r in pending.take(5)) _requestRow(r)]),
+        );
+      },
+    );
+  }
+
+  Widget _requestRow(Map<String, dynamic> r) {
+    final created = DateTime.tryParse(r['created_at'] as String? ?? '')?.toLocal();
+    final shop = (r['shop_name'] as String?)?.trim() ?? '';
+    return InkWell(
+      onTap: () => widget.onNavigateTab(AdminPages.requests),
+      hoverColor: AppColors.surfaceContainerLow,
       child: Container(
-        margin: const EdgeInsets.only(bottom: 8),
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: AppColors.borderDefault),
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+        decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.borderSubtle))),
         child: Row(
           children: [
             Container(
               width: 36, height: 36,
-              decoration: BoxDecoration(
-                color: s.isMatched ? AppColors.tagGreenBg : AppColors.tagAmberBg,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Icon(
-                s.isMatched ? Icons.check_rounded : Icons.help_outline_rounded,
-                color: s.isMatched ? AppColors.tagGreenText : AppColors.tagAmberText,
-                size: 18,
-              ),
+              decoration: BoxDecoration(color: AppColors.tagAmberBg, borderRadius: BorderRadius.circular(9)),
+              child: const Icon(Icons.hourglass_top_rounded, size: 18, color: AppColors.tagAmberText),
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    s.productName ?? 'Unknown Barcode',
-                    maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13, fontWeight: FontWeight.w700,
-                      color: s.isMatched ? AppColors.textPrimary : AppColors.tagAmberText,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '${s.barcode}  ·  ${DateFormat('MMM d, HH:mm').format(s.scannedAt)}',
-                    style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
-                  ),
-                ],
+              child: AdminCellText(
+                r['name'] as String? ?? '',
+                secondary: [r['brand'], if (shop.isNotEmpty) 'from $shop']
+                    .whereType<String>()
+                    .where((s) => s.isNotEmpty)
+                    .join(' · '),
               ),
             ),
+            if (created != null) ...[
+              const SizedBox(width: 12),
+              Text(_relative(created), style: const TextStyle(fontSize: 12, color: AppColors.textMuted)),
+            ],
+            const SizedBox(width: 8),
             const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted, size: 18),
           ],
         ),
@@ -522,17 +262,149 @@ class DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _emptyCard(String text) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: AppColors.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.borderSubtle),
+  Widget _quickActionsCard() {
+    return AdminCard(
+      title: 'Quick Actions',
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Column(
+        children: [
+          if (AdminAuthService.instance.canEditCatalog) ...[
+            _actionTile(Icons.qr_code_scanner_rounded, 'Scan a barcode', 'Look up or register a product',
+                AppColors.emeraldPrimary, _openScanner),
+            _actionTile(Icons.add_box_outlined, 'Add product manually', 'Enter the five catalog fields',
+                AppColors.tagVioletText, _addProduct),
+            _actionTile(Icons.upload_file_rounded, 'Import products', 'Bulk add from CSV or JSON',
+                AppColors.amberDark, _import),
+          ],
+          _actionTile(Icons.rule_rounded, 'Check data quality', 'Duplicates, barcode issues, names',
+              AppColors.tagVioletText, () => widget.onNavigateTab(AdminPages.quality)),
+          _actionTile(Icons.insights_outlined, 'View reports', 'Coverage, review times, growth',
+              AppColors.emeraldPrimary, () => widget.onNavigateTab(AdminPages.reports)),
+          _actionTile(Icons.cloud_download_outlined, 'Export a backup', 'Download catalog or shops directory',
+              AppColors.green, () => widget.onNavigateTab(AdminPages.backup)),
+        ],
       ),
-      child: Text(text, textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+    );
+  }
+
+  Widget _actionTile(IconData icon, String title, String subtitle, Color color, VoidCallback onTap) {
+    return InkWell(
+      onTap: onTap,
+      hoverColor: AppColors.surfaceContainerLow,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 11),
+        child: Row(
+          children: [
+            Container(
+              width: 36, height: 36,
+              decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(9)),
+              child: Icon(icon, color: color, size: 18),
+            ),
+            const SizedBox(width: 12),
+            Expanded(child: AdminCellText(title, secondary: subtitle)),
+            const Icon(Icons.arrow_forward_rounded, color: AppColors.textMuted, size: 16),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _recentProductsCard(bool compact) {
+    final Widget child;
+    if (_recentProducts.isEmpty) {
+      child = const AdminEmptyNote(
+        icon: Icons.inventory_2_outlined,
+        text: 'No products yet. Scan a barcode or add one manually.',
+      );
+    } else if (compact) {
+      child = Column(
+        children: [
+          for (final p in _recentProducts)
+            ListTile(
+              onTap: () => _openByBarcode(p.barcode),
+              title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
+              subtitle: Text('${p.brand} · ${p.category}', maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12, color: AppColors.textMuted)),
+              trailing: const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted, size: 18),
+            ),
+        ],
+      );
+    } else {
+      child = AdminTable(
+        bordered: false,
+        columns: const [
+          AdminColumn('Product', flex: 4),
+          AdminColumn('Category', flex: 3),
+          AdminColumn('Barcode', flex: 3),
+          AdminColumn('Added', flex: 2, alignEnd: true),
+        ],
+        rowCount: _recentProducts.length,
+        onRowTap: (i) => _openByBarcode(_recentProducts[i].barcode),
+        cells: (i) {
+          final p = _recentProducts[i];
+          return [
+            AdminCellText(p.name, secondary: p.brand),
+            AdminBadge.category(p.category),
+            AdminCellText(p.barcode, mono: true),
+            Text(_relative(p.createdAt), style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+          ];
+        },
+      );
+    }
+    return AdminCard(
+      title: 'Recently Added Products',
+      subtitle: 'Latest additions to the master catalog',
+      trailing: TextButton(onPressed: () => widget.onNavigateTab(AdminPages.catalog), child: const Text('Open catalog')),
+      padding: EdgeInsets.zero,
+      child: child,
+    );
+  }
+
+  Widget _scanHistoryCard() {
+    return AdminCard(
+      title: 'Scan History',
+      subtitle: 'Recent scans by any administrator',
+      padding: EdgeInsets.zero,
+      child: _recentScans.isEmpty
+          ? const AdminEmptyNote(icon: Icons.qr_code_2_rounded, text: 'No scans yet.')
+          : Column(children: [for (final s in _recentScans) _scanRow(s)]),
+    );
+  }
+
+  Widget _scanRow(AdminScan s) {
+    return InkWell(
+      onTap: () => _openByBarcode(s.barcode),
+      hoverColor: AppColors.surfaceContainerLow,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 11),
+        decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.borderSubtle))),
+        child: Row(
+          children: [
+            Container(
+              width: 32, height: 32,
+              decoration: BoxDecoration(
+                color: s.matched ? AppColors.tagGreenBg : AppColors.tagAmberBg,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Icon(
+                s.matched ? Icons.check_rounded : Icons.help_outline_rounded,
+                color: s.matched ? AppColors.tagGreenText : AppColors.tagAmberText,
+                size: 16,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: AdminCellText(
+                s.productName ?? 'Unknown barcode',
+                secondary: '${s.barcode} · ${s.adminEmail.split('@').first}',
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(_relative(s.scannedAt), style: const TextStyle(fontSize: 12, color: AppColors.textMuted)),
+          ],
+        ),
+      ),
     );
   }
 }

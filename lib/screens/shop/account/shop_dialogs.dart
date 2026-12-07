@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import '../../../config/supabase_config.dart';
 import '../../../models/shop.dart';
 import '../../../services/app_mode_service.dart';
+import '../../../services/shop_directory_service.dart';
 import '../../../theme/app_colors.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -30,6 +32,8 @@ class _CreateShopDialogState extends State<CreateShopDialog> {
   final _ownerController = TextEditingController();
   final _phoneController = TextEditingController();
   final _locationController = TextEditingController();
+  final _passwordController = TextEditingController(text: '1234');
+  bool _obscurePassword = true;
 
   String _selectedCurrency = 'KES';
   bool _isSubmitting = false;
@@ -42,6 +46,7 @@ class _CreateShopDialogState extends State<CreateShopDialog> {
     _ownerController.dispose();
     _phoneController.dispose();
     _locationController.dispose();
+    _passwordController.dispose();
     super.dispose();
   }
 
@@ -50,20 +55,56 @@ class _CreateShopDialogState extends State<CreateShopDialog> {
 
     setState(() => _isSubmitting = true);
 
+    if (!SupabaseConfig.isReady) {
+      setState(() => _isSubmitting = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Internet connection required to create and register shop account with the central server.'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+      return;
+    }
+
     try {
+      final regResult = await ShopDirectoryService.instance.registerOnline(
+        name: _nameController.text.trim(),
+        ownerName: _ownerController.text.trim(),
+        phone: _phoneController.text.trim(),
+        location: _locationController.text.trim(),
+        currency: _selectedCurrency,
+        password: _passwordController.text.trim(),
+      );
+
+      if (regResult['success'] != true) {
+        if (mounted) {
+          setState(() => _isSubmitting = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(regResult['error']?.toString() ?? 'Failed to register shop online'),
+              backgroundColor: AppColors.error,
+            ),
+          );
+        }
+        return;
+      }
+
+      final cloudId = regResult['cloud_id'] as String?;
+
       final shop = await AppModeService.instance.signUpShop(
         name: _nameController.text.trim(),
         ownerName: _ownerController.text.trim(),
         phone: _phoneController.text.trim(),
         location: _locationController.text.trim(),
         currency: _selectedCurrency,
+        cloudId: cloudId,
       );
 
       if (mounted) {
         Navigator.pop(context, shop);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Main Shop "${shop.name}" created successfully!'),
+            content: Text('Shop "${shop.name}" registered successfully on cloud!'),
             backgroundColor: AppColors.tagGreenText,
           ),
         );
@@ -164,6 +205,24 @@ class _CreateShopDialogState extends State<CreateShopDialog> {
                     hintText: 'e.g. +254 712 345 678',
                     prefixIcon: Icon(Icons.phone_outlined, size: 20),
                   ),
+                ),
+                const SizedBox(height: 14),
+
+                // Password
+                const Text('Password / PIN *', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                TextFormField(
+                  controller: _passwordController,
+                  obscureText: _obscurePassword,
+                  decoration: InputDecoration(
+                    hintText: 'Enter shop password or PIN',
+                    prefixIcon: const Icon(Icons.lock_outline, size: 20),
+                    suffixIcon: IconButton(
+                      icon: Icon(_obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18),
+                      onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                    ),
+                  ),
+                  validator: (v) => (v == null || v.trim().length < 4) ? 'Password must be at least 4 characters' : null,
                 ),
                 const SizedBox(height: 14),
 

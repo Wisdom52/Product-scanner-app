@@ -15,6 +15,12 @@ class Product {
   final DateTime createdAt;
   final DateTime updatedAt;
 
+  /// Set when the product is in the online catalog's trash (admin portal
+  /// only). Never stored in the shop's local database.
+  final DateTime? deletedAt;
+
+  bool get isDeleted => deletedAt != null;
+
   Product({
     this.id,
     required this.barcode,
@@ -24,6 +30,7 @@ class Product {
     required this.unitSize,
     DateTime? createdAt,
     DateTime? updatedAt,
+    this.deletedAt,
   })  : createdAt = createdAt ?? DateTime.now(),
         updatedAt = updatedAt ?? DateTime.now();
 
@@ -54,6 +61,7 @@ class Product {
       updatedAt: map['updated_at'] != null
           ? DateTime.tryParse(map['updated_at'] as String) ?? DateTime.now()
           : DateTime.now(),
+      deletedAt: map['deleted_at'] is String ? DateTime.tryParse(map['deleted_at'] as String) : null,
     );
   }
 
@@ -76,6 +84,7 @@ class Product {
       unitSize: unitSize ?? this.unitSize,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
+      deletedAt: deletedAt,
     );
   }
 }

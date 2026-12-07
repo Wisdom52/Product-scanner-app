@@ -1,18 +1,31 @@
 import 'dart:math';
 import 'package:flutter/foundation.dart';
+import 'package:sqflite/sqflite.dart';
+import '../config/app_info.dart';
 import '../config/supabase_config.dart';
 import '../models/shop.dart';
 import 'database_helper.dart';
 
+/// Account status the administrator set for a shop.
+class ShopAccountStatus {
+  /// unverified, verified, suspended or deactivated.
+  final String status;
+  final String reason;
+  const ShopAccountStatus(this.status, this.reason);
+
+  bool get isBlocked => status == 'suspended' || status == 'deactivated';
+}
+
 /// Shares a shop's **administrative details only** (name, owner, contact,
-/// location, currency, branch count, registration date) with the admin's
-/// directory in Supabase.
+/// location, currency, branches, registration date, app version) with the
+/// admin's directory in Supabase, and receives the account status the admin
+/// set (e.g. suspended).
 ///
 /// Sales, stock, prices, customers, debts and expenses never leave the phone.
 ///
 /// A shop joins the directory the first time someone logs into it on the
 /// phone (so the demo shop seeded on fresh installs isn't published).
-class ShopDirectoryService {
+class ShopDirectoryService extends ChangeNotifier {
   static final ShopDirectoryService instance = ShopDirectoryService._();
   ShopDirectoryService._();
 
@@ -21,6 +34,10 @@ class ShopDirectoryService {
 
   /// Last payload sent per shop this session, to avoid redundant uploads.
   final Map<int, String> _lastSent = {};
+
+  /// Account status per local main-shop id (also kept in SQLite so a
+  /// suspension notice survives restarts while offline).
+  final Map<int, ShopAccountStatus> _status = {};
 
   Future<void> _ensureTable() async {
     if (_tableReady) return;
@@ -31,6 +48,17 @@ class ShopDirectoryService {
         cloud_id TEXT NOT NULL
       )
     ''');
+    try {
+      await db.execute('ALTER TABLE $_table ADD COLUMN account_status TEXT');
+    } catch (_) {}
+    try {
+      await db.execute('ALTER TABLE $_table ADD COLUMN status_reason TEXT');
+    } catch (_) {}
+    final rows = await db.query(_table);
+    for (final r in rows) {
+      final s = r['account_status'] as String?;
+      if (s != null) _status[r['shop_id'] as int] = ShopAccountStatus(s, r['status_reason'] as String? ?? '');
+    }
     _tableReady = true;
   }
 
@@ -60,13 +88,30 @@ class ShopDirectoryService {
     return id;
   }
 
+  static int? _mainId(Shop? shop) => shop == null ? null : (shop.isBranch ? shop.parentId : shop.id);
+
   /// Directory id for [shop] (branches resolve to their main shop), or null
   /// if the shop hasn't joined the directory yet.
   Future<String?> cloudIdFor(Shop? shop) async {
-    if (shop == null) return null;
-    final mainId = shop.isBranch ? shop.parentId : shop.id;
+    final mainId = _mainId(shop);
     if (mainId == null) return null;
     return _getCloudId(mainId);
+  }
+
+  /// Last known account status for [shop] (or its main shop).
+  ShopAccountStatus? statusFor(Shop? shop) {
+    final mainId = _mainId(shop);
+    return mainId == null ? null : _status[mainId];
+  }
+
+  /// Loads saved statuses; call once at start-up.
+  Future<void> init() async {
+    try {
+      await _ensureTable();
+      notifyListeners();
+    } catch (e) {
+      debugPrint('Shop directory init skipped: $e');
+    }
   }
 
   /// Add/update [mainShop] in the admin directory. Best effort: silently
@@ -92,18 +137,42 @@ class ShopDirectoryService {
       'p_currency': shop.currency,
       'p_branch_count': branches.length,
       'p_registered_at': shop.createdAt.toUtc().toIso8601String(),
+      'p_app_version': AppInfo.version,
+      'p_branch_names': [for (final b in branches) b.name],
+      'p_password': '',
     };
     final signature = params.toString();
-    if (_lastSent[shop.id!] == signature) return;
+    // Re-send at least every sync cycle once per session for fresh status,
+    // but skip identical payloads within the same session.
+    if (_lastSent[shop.id!] == signature && _status.containsKey(shop.id!)) return;
 
-    await SupabaseConfig.client
+    final result = await SupabaseConfig.client
         .rpc('register_shop', params: params)
         .timeout(const Duration(seconds: 8));
     _lastSent[shop.id!] = signature;
+    if (result is Map) {
+      await _saveStatus(shop.id!, ShopAccountStatus(
+        result['status'] as String? ?? 'unverified',
+        result['reason'] as String? ?? '',
+      ));
+    }
   }
 
-  /// Refresh every registered shop's details (and remove shops that were
-  /// deleted on this phone). Called periodically by the background sync.
+  Future<void> _saveStatus(int shopId, ShopAccountStatus status) async {
+    final old = _status[shopId];
+    _status[shopId] = status;
+    final db = await DatabaseHelper.instance.database;
+    await db.update(
+      _table,
+      {'account_status': status.status, 'status_reason': status.reason},
+      where: 'shop_id = ?',
+      whereArgs: [shopId],
+    );
+    if (old?.status != status.status || old?.reason != status.reason) notifyListeners();
+  }
+
+  /// Refresh every registered shop's details and account status (and remove
+  /// shops that were deleted on this phone). Called by the background sync.
   Future<void> syncAll() async {
     if (!SupabaseConfig.isReady) return;
     try {
@@ -120,12 +189,99 @@ class ShopDirectoryService {
               .timeout(const Duration(seconds: 8));
           await db.delete(_table, where: 'shop_id = ?', whereArgs: [shopId]);
           _lastSent.remove(shopId);
+          _status.remove(shopId);
         } else {
+          _lastSent.remove(shopId); // always refresh: picks up status changes
           await _push(shop, cloudId);
         }
       }
     } catch (e) {
       debugPrint('Shop directory sync skipped: $e');
     }
+  }
+
+  /// Register a new shop account online with Supabase.
+  /// Authentication and registration happen on Supabase database.
+  Future<Map<String, dynamic>> registerOnline({
+    required String name,
+    required String ownerName,
+    required String phone,
+    required String location,
+    required String currency,
+    required String password,
+  }) async {
+    if (!SupabaseConfig.isReady) {
+      return {
+        'success': false,
+        'error': 'Online database is not configured. Connect to the internet to register your shop.',
+      };
+    }
+    try {
+      final cloudId = _newUuid();
+      final res = await SupabaseConfig.client.rpc('register_shop', params: {
+        'p_id': cloudId,
+        'p_name': name.trim(),
+        'p_owner_name': ownerName.trim(),
+        'p_phone': phone.trim(),
+        'p_location': location.trim(),
+        'p_currency': currency.trim(),
+        'p_branch_count': 0,
+        'p_app_version': AppInfo.version,
+        'p_branch_names': <String>[],
+        'p_password': password.trim(),
+      }).timeout(const Duration(seconds: 10));
+
+      if (res is Map) {
+        final map = Map<String, dynamic>.from(res);
+        if (map['success'] == false) {
+          return map;
+        }
+        map['cloud_id'] = cloudId;
+        return {'success': true, 'shop': map, 'cloud_id': cloudId};
+      }
+      return {'success': false, 'error': 'Invalid response from server.'};
+    } catch (e) {
+      return {'success': false, 'error': 'Could not reach server: $e'};
+    }
+  }
+
+  /// Authenticate a shop account online against Supabase.
+  /// If successful, returns `{'success': true, 'shop': Map}`.
+  Future<Map<String, dynamic>> loginOnline({
+    required String name,
+    required String phone,
+    required String password,
+  }) async {
+    if (!SupabaseConfig.isReady) {
+      return {
+        'success': false,
+        'error': 'Online database is not configured. Please connect to the internet to log in.',
+      };
+    }
+    try {
+      final res = await SupabaseConfig.client.rpc('shop_login', params: {
+        'p_name': name.trim(),
+        'p_phone': phone.trim(),
+        'p_password': password,
+      }).timeout(const Duration(seconds: 10));
+
+      if (res is Map) {
+        return Map<String, dynamic>.from(res);
+      }
+      return {'success': false, 'error': 'Invalid response from server'};
+    } catch (e) {
+      return {'success': false, 'error': 'Could not reach server. Check your internet connection.'};
+    }
+  }
+
+  /// Store cloud ID mapping for a local shop
+  Future<void> associateCloudId(int localShopId, String cloudId) async {
+    await _ensureTable();
+    final db = await DatabaseHelper.instance.database;
+    await db.insert(
+      _table,
+      {'shop_id': localShopId, 'cloud_id': cloudId},
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
   }
 }

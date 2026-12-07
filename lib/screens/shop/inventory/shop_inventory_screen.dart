@@ -8,6 +8,7 @@ import '../../../widgets/barcode_strip.dart';
 import '../../../widgets/category_pill.dart';
 import '../../../widgets/empty_state.dart';
 import '../scanner/shop_barcode_scanner_modal.dart';
+import '../requests/report_product_issue_dialog.dart';
 
 /// Shop Inventory Management screen for shop owners.
 /// Displays products stocked in this shop, real-time stock levels,
@@ -983,6 +984,8 @@ class ShopInventoryScreenState extends State<ShopInventoryScreen> {
                     _editRestockQuantity(item);
                   } else if (val == 'remove') {
                     _confirmRemoveItem(item);
+                  } else if (val == 'report') {
+                    ReportProductIssueDialog.show(context, item: item, shop: widget.shop);
                   }
                 },
                 itemBuilder: (ctx) => [
@@ -1003,6 +1006,16 @@ class ShopInventoryScreenState extends State<ShopInventoryScreen> {
                         Icon(Icons.add_box_outlined, size: 16, color: AppColors.secondary),
                         SizedBox(width: 8),
                         Text('Edit Restock Quantity'),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'report',
+                    child: Row(
+                      children: [
+                        Icon(Icons.flag_outlined, size: 16, color: AppColors.secondary),
+                        SizedBox(width: 8),
+                        Text('Report Wrong Details'),
                       ],
                     ),
                   ),

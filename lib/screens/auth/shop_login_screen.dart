@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
+import '../../config/supabase_config.dart';
 import '../../models/shop.dart';
 import '../../services/app_mode_service.dart';
+import '../../services/database_helper.dart';
+import '../../services/shop_directory_service.dart';
 import '../../theme/app_colors.dart';
 import '../shop/account/shop_dialogs.dart';
 
-/// Duka Login Screen matching Product-Scanner-App-Design/stockpulse_shop_owner_login/code.html
+/// Duka Login Screen — authenticates merchants using Shop Name, Phone Number, and Password.
+/// Credentials and shop details are stored in Supabase and cached in SQLite so the merchant can go offline.
 class ShopLoginScreen extends StatefulWidget {
   const ShopLoginScreen({super.key});
 
@@ -13,13 +17,9 @@ class ShopLoginScreen extends StatefulWidget {
 }
 
 class _ShopLoginScreenState extends State<ShopLoginScreen> {
-  // 0 = Shop & Phone, 1 = Email & Password
-  int _authMethod = 0;
-
   Shop? _selectedShop;
-  final TextEditingController _phoneController = TextEditingController(text: '712 345 678');
-  final TextEditingController _emailController = TextEditingController(text: 'owner@mamamboga.co.ke');
-  final TextEditingController _pinController = TextEditingController(text: '1234');
+  final TextEditingController _phoneController = TextEditingController();
+  final TextEditingController _pinController = TextEditingController();
 
   bool _obscurePassword = true;
   bool _keepLoggedIn = true;
@@ -32,48 +32,178 @@ class _ShopLoginScreenState extends State<ShopLoginScreen> {
     final mainShops = AppModeService.instance.mainShops;
     if (mainShops.isNotEmpty) {
       _selectedShop = mainShops.first;
+      _phoneController.text = _formatPhoneForInput(_selectedShop!.phone);
     }
   }
 
   @override
   void dispose() {
     _phoneController.dispose();
-    _emailController.dispose();
     _pinController.dispose();
     super.dispose();
   }
 
+  String _formatPhoneForInput(String phone) {
+    final digits = phone.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digits.startsWith('254') && digits.length >= 12) {
+      final sub = digits.substring(3);
+      return '${sub.substring(0, 3)} ${sub.substring(3, 6)} ${sub.substring(6)}';
+    } else if (digits.startsWith('0') && digits.length >= 10) {
+      final sub = digits.substring(1);
+      return '${sub.substring(0, 3)} ${sub.substring(3, 6)} ${sub.substring(6)}';
+    } else if (digits.length == 9) {
+      return '${digits.substring(0, 3)} ${digits.substring(3, 6)} ${digits.substring(6)}';
+    }
+    return phone;
+  }
+
   void _login() async {
-    setState(() {
-      _errorMessage = null;
-      _isLoading = true;
-    });
+    final phone = _phoneController.text.trim();
+    final password = _pinController.text.trim();
 
     final mainShops = AppModeService.instance.mainShops;
 
-    if (mainShops.isEmpty) {
+    if (_selectedShop == null && mainShops.isEmpty) {
       setState(() {
-        _isLoading = false;
-        _errorMessage = 'No Duka registered yet. Please register your main shop first.';
+        _errorMessage = 'No Duka registered yet. Please register your Duka first.';
       });
       return;
     }
 
-    // Branches do not get a separate account; only main shop accounts can log in
     final targetShop = (_selectedShop != null && _selectedShop!.isMainShop)
         ? _selectedShop!
-        : mainShops.first;
+        : (mainShops.isNotEmpty ? mainShops.first : null);
 
-    await Future.delayed(const Duration(milliseconds: 300));
+    if (targetShop == null) {
+      setState(() {
+        _errorMessage = 'Please select a Duka to login.';
+      });
+      return;
+    }
 
-    if (!mounted) return;
-    AppModeService.instance.loginAsShop(targetShop);
+    if (phone.isEmpty) {
+      setState(() {
+        _errorMessage = 'Please enter your registered phone number.';
+      });
+      return;
+    }
+
+    if (password.isEmpty) {
+      setState(() {
+        _errorMessage = 'Please enter your password or PIN.';
+      });
+      return;
+    }
+
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
+    // 1. Authentication happens online against Supabase database (like admin auth)
+    if (!SupabaseConfig.isReady) {
+      setState(() {
+        _isLoading = false;
+        _errorMessage =
+            'Internet connection required to log in. Please connect to authenticate your shop. Once logged in, you can turn off data and use the app completely offline.';
+      });
+      return;
+    }
+
+    try {
+      final onlineRes = await ShopDirectoryService.instance.loginOnline(
+        name: targetShop.name,
+        phone: phone,
+        password: password,
+      );
+
+      if (onlineRes['success'] != true) {
+        if (mounted) {
+          setState(() {
+            _isLoading = false;
+            _errorMessage = onlineRes['error']?.toString() ?? 'Authentication failed.';
+          });
+        }
+        return;
+      }
+
+      // Supabase verified credentials successfully!
+      final cloudShopData = onlineRes['shop'];
+      String? cloudId;
+      String cloudName = targetShop.name;
+      String cloudOwner = targetShop.ownerName;
+      String cloudPhone = targetShop.phone;
+      String cloudLocation = targetShop.location;
+      String cloudCurrency = targetShop.currency;
+
+      if (cloudShopData is Map) {
+        cloudId = cloudShopData['id']?.toString();
+        if (cloudShopData['name'] != null) cloudName = cloudShopData['name'].toString();
+        if (cloudShopData['owner_name'] != null) cloudOwner = cloudShopData['owner_name'].toString();
+        if (cloudShopData['phone'] != null) cloudPhone = cloudShopData['phone'].toString();
+        if (cloudShopData['location'] != null) cloudLocation = cloudShopData['location'].toString();
+        if (cloudShopData['currency'] != null) cloudCurrency = cloudShopData['currency'].toString();
+      }
+
+      // 2. Sync shop profile metadata into SQLite without storing password
+      final allShops = await DatabaseHelper.instance.getShops();
+      Shop? localMatch;
+      for (final s in allShops) {
+        if (s.id == targetShop.id || s.name.trim().toLowerCase() == cloudName.trim().toLowerCase()) {
+          localMatch = s;
+          break;
+        }
+      }
+
+      final Shop activeShop;
+      if (localMatch != null) {
+        final updated = localMatch.copyWith(
+          name: cloudName,
+          ownerName: cloudOwner.isNotEmpty ? cloudOwner : localMatch.ownerName,
+          phone: cloudPhone.isNotEmpty ? cloudPhone : localMatch.phone,
+          location: cloudLocation.isNotEmpty ? cloudLocation : localMatch.location,
+          currency: cloudCurrency,
+        );
+        await DatabaseHelper.instance.updateShop(updated);
+        if (cloudId != null && cloudId.isNotEmpty) {
+          await ShopDirectoryService.instance.associateCloudId(updated.id!, cloudId);
+        }
+        activeShop = updated;
+      } else {
+        final newShop = Shop(
+          name: cloudName,
+          ownerName: cloudOwner.isNotEmpty ? cloudOwner : 'Shop Owner',
+          phone: cloudPhone,
+          location: cloudLocation,
+          currency: cloudCurrency,
+        );
+        final id = await DatabaseHelper.instance.insertShop(newShop);
+        final created = newShop.copyWith(id: id);
+        if (cloudId != null && cloudId.isNotEmpty) {
+          await ShopDirectoryService.instance.associateCloudId(id, cloudId);
+        }
+        activeShop = created;
+      }
+
+      await AppModeService.instance.refreshShops();
+
+      if (!mounted) return;
+      AppModeService.instance.loginAsShop(activeShop);
+      Navigator.of(context).pop();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _errorMessage = 'Login error: $e';
+        });
+      }
+    }
   }
 
   void _openRegisterDuka() async {
     final created = await CreateShopDialog.show(context);
     if (created != null && mounted) {
-      AppModeService.instance.loginAsShop(created);
+      Navigator.of(context).pop();
     }
   }
 
@@ -185,7 +315,12 @@ class _ShopLoginScreenState extends State<ShopLoginScreen> {
                       ? const Icon(Icons.check_circle_rounded, color: Color(0xFF0F766E), size: 20)
                       : null,
                   onTap: () {
-                    setState(() => _selectedShop = s);
+                    setState(() {
+                      _selectedShop = s;
+                      _phoneController.text = _formatPhoneForInput(s.phone);
+                      _pinController.clear();
+                      _errorMessage = null;
+                    });
                     Navigator.pop(ctx);
                   },
                 );
@@ -255,92 +390,7 @@ class _ShopLoginScreenState extends State<ShopLoginScreen> {
                     ),
                   ),
 
-                  const SizedBox(height: 16),
-
-                  // ── Auth Method Selector (Pill toggle) ───────────────────
-                  Container(
-                    padding: const EdgeInsets.all(4),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFE2E8F0).withValues(alpha: 0.7),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      children: [
-                        // Shop & Phone tab
-                        Expanded(
-                          child: GestureDetector(
-                            onTap: () => setState(() => _authMethod = 0),
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 150),
-                              padding: const EdgeInsets.symmetric(vertical: 9),
-                              decoration: BoxDecoration(
-                                color: _authMethod == 0 ? Colors.white : Colors.transparent,
-                                borderRadius: BorderRadius.circular(8),
-                                boxShadow: _authMethod == 0
-                                    ? [
-                                        BoxShadow(
-                                          color: Colors.black.withValues(alpha: 0.06),
-                                          blurRadius: 4,
-                                          offset: const Offset(0, 1),
-                                        ),
-                                      ]
-                                    : null,
-                              ),
-                              child: Text(
-                                'Shop & Phone',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontFamily: 'Plus Jakarta Sans',
-                                  fontSize: 12,
-                                  fontWeight: _authMethod == 0 ? FontWeight.w700 : FontWeight.w600,
-                                  color: _authMethod == 0
-                                      ? const Color(0xFF0F172A)
-                                      : const Color(0xFF64748B),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        // Email & Password tab
-                        Expanded(
-                          child: GestureDetector(
-                            onTap: () => setState(() => _authMethod = 1),
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 150),
-                              padding: const EdgeInsets.symmetric(vertical: 9),
-                              decoration: BoxDecoration(
-                                color: _authMethod == 1 ? Colors.white : Colors.transparent,
-                                borderRadius: BorderRadius.circular(8),
-                                boxShadow: _authMethod == 1
-                                    ? [
-                                        BoxShadow(
-                                          color: Colors.black.withValues(alpha: 0.06),
-                                          blurRadius: 4,
-                                          offset: const Offset(0, 1),
-                                        ),
-                                      ]
-                                    : null,
-                              ),
-                              child: Text(
-                                'Email & Password',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontFamily: 'Plus Jakarta Sans',
-                                  fontSize: 12,
-                                  fontWeight: _authMethod == 1 ? FontWeight.w700 : FontWeight.w600,
-                                  color: _authMethod == 1
-                                      ? const Color(0xFF0F172A)
-                                      : const Color(0xFF64748B),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 20),
 
                   if (_errorMessage != null) ...[
                     Container(
@@ -375,7 +425,7 @@ class _ShopLoginScreenState extends State<ShopLoginScreen> {
 
                   // 1. Shop Account / Branch
                   const Text(
-                    'SHOP ACCOUNT',
+                    'SHOP',
                     style: TextStyle(
                       fontFamily: 'Inter',
                       fontSize: 11,
@@ -425,143 +475,89 @@ class _ShopLoginScreenState extends State<ShopLoginScreen> {
 
                   const SizedBox(height: 16),
 
-                  // 2. Phone or Email input
-                  if (_authMethod == 0) ...[
-                    // Registered Phone Number
-                    const Text(
-                      'REGISTERED PHONE NUMBER',
-                      style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.04 * 14,
-                        color: Color(0xFF475569),
-                      ),
+                  // 2. Phone input
+                  const Text(
+                    'PHONE NUMBER',
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.04 * 14,
+                      color: Color(0xFF475569),
                     ),
-                    const SizedBox(height: 6),
-                    Container(
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.02),
-                            blurRadius: 4,
-                            offset: const Offset(0, 1),
-                          ),
-                        ],
-                      ),
-                      child: Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                            decoration: const BoxDecoration(
-                              color: Color(0xFFF1F5F9),
-                              borderRadius: BorderRadius.only(
-                                topLeft: Radius.circular(12),
-                                bottomLeft: Radius.circular(12),
-                              ),
-                              border: Border(
-                                right: BorderSide(color: Color(0xFFE2E8F0)),
-                              ),
+                  ),
+                  const SizedBox(height: 6),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.02),
+                          blurRadius: 4,
+                          offset: const Offset(0, 1),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                          decoration: const BoxDecoration(
+                            color: Color(0xFFF1F5F9),
+                            borderRadius: BorderRadius.only(
+                              topLeft: Radius.circular(12),
+                              bottomLeft: Radius.circular(12),
                             ),
-                            child: Row(
-                              children: const [
-                                Text('🇰🇪', style: TextStyle(fontSize: 14)),
-                                SizedBox(width: 4),
-                                Text(
-                                  '+254',
-                                  style: TextStyle(
-                                    fontFamily: 'Plus Jakarta Sans',
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: Color(0xFF475569),
-                                  ),
+                            border: Border(
+                              right: BorderSide(color: Color(0xFFE2E8F0)),
+                            ),
+                          ),
+                          child: Row(
+                            children: const [
+                              Text('🇰🇪', style: TextStyle(fontSize: 14)),
+                              SizedBox(width: 4),
+                              Text(
+                                '+254',
+                                style: TextStyle(
+                                  fontFamily: 'Plus Jakarta Sans',
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF475569),
                                 ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
-                          Expanded(
-                            child: TextField(
-                              controller: _phoneController,
-                              keyboardType: TextInputType.phone,
-                              style: const TextStyle(
+                        ),
+                        Expanded(
+                          child: TextField(
+                            controller: _phoneController,
+                            keyboardType: TextInputType.phone,
+                            style: const TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF1E293B),
+                            ),
+                            decoration: const InputDecoration(
+                              hintText: '7XX XXX XXX',
+                              hintStyle: TextStyle(
                                 fontFamily: 'Plus Jakarta Sans',
                                 fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFF1E293B),
+                                color: Color(0xFF94A3B8),
                               ),
-                              decoration: const InputDecoration(
-                                hintText: '7XX XXX XXX',
-                                hintStyle: TextStyle(
-                                  fontFamily: 'Plus Jakarta Sans',
-                                  fontSize: 13,
-                                  color: Color(0xFF94A3B8),
-                                ),
-                                border: InputBorder.none,
-                                enabledBorder: InputBorder.none,
-                                focusedBorder: InputBorder.none,
-                                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                                isDense: true,
-                              ),
+                              border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                              contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                              isDense: true,
                             ),
                           ),
-                        ],
-                      ),
-                    ),
-                  ] else ...[
-                    // Email Address
-                    const Text(
-                      'EMAIL ADDRESS',
-                      style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.04 * 14,
-                        color: Color(0xFF475569),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Container(
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.02),
-                            blurRadius: 4,
-                            offset: const Offset(0, 1),
-                          ),
-                        ],
-                      ),
-                      child: TextField(
-                        controller: _emailController,
-                        keyboardType: TextInputType.emailAddress,
-                        style: const TextStyle(
-                          fontFamily: 'Plus Jakarta Sans',
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF1E293B),
                         ),
-                        decoration: const InputDecoration(
-                          hintText: 'owner@mamamboga.co.ke',
-                          prefixIcon: Icon(Icons.mail_outline_rounded, size: 18, color: Color(0xFF94A3B8)),
-                          hintStyle: TextStyle(
-                            fontFamily: 'Plus Jakarta Sans',
-                            fontSize: 13,
-                            color: Color(0xFF94A3B8),
-                          ),
-                          border: InputBorder.none,
-                          enabledBorder: InputBorder.none,
-                          focusedBorder: InputBorder.none,
-                          contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                          isDense: true,
-                        ),
-                      ),
+                      ],
                     ),
-                  ],
+                  ),
 
                   const SizedBox(height: 16),
 
@@ -739,8 +735,8 @@ class _ShopLoginScreenState extends State<ShopLoginScreen> {
                       onTap: () {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
-                            content: Text('PIN reset: default test PIN is 1234'),
-                            duration: Duration(seconds: 2),
+                            content: Text('PIN reset: default test PIN is 1234 or contact system administrator.'),
+                            duration: Duration(seconds: 3),
                           ),
                         );
                       },
@@ -820,27 +816,20 @@ class _GoogleGLogoPainter extends CustomPainter {
     final center = Offset(size.width / 2, size.height / 2);
     final radius = size.width / 2;
 
-    // Red segment
     final redPaint = Paint()..color = const Color(0xFFEA4335)..style = PaintingStyle.fill;
-    // Yellow segment
     final yellowPaint = Paint()..color = const Color(0xFFFBBC05)..style = PaintingStyle.fill;
-    // Green segment
     final greenPaint = Paint()..color = const Color(0xFF34A853)..style = PaintingStyle.fill;
-    // Blue segment
     final bluePaint = Paint()..color = const Color(0xFF4285F4)..style = PaintingStyle.fill;
 
-    // Draw Google 4-color arcs
     final rect = Rect.fromCircle(center: center, radius: radius);
     canvas.drawArc(rect, -0.785, 1.57, true, redPaint);
     canvas.drawArc(rect, 0.785, 1.57, true, greenPaint);
     canvas.drawArc(rect, 2.356, 1.57, true, yellowPaint);
     canvas.drawArc(rect, 3.927, 0.785, true, redPaint);
 
-    // Inner cutout
     final innerPaint = Paint()..color = Colors.white..style = PaintingStyle.fill;
     canvas.drawCircle(center, radius * 0.58, innerPaint);
 
-    // Blue horizontal bar
     final barRect = Rect.fromLTWH(center.dx - 1, center.dy - radius * 0.22, radius + 1, radius * 0.44);
     canvas.drawRect(barRect, bluePaint);
   }
@@ -848,4 +837,3 @@ class _GoogleGLogoPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
-

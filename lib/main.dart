@@ -30,6 +30,7 @@ void main() async {
   // Connect to the admin's online catalog (optional — the app works offline
   // without it) and deliver any product requests queued while offline.
   await SupabaseConfig.initialize();
+  await ShopDirectoryService.instance.init(); // saved account status (e.g. suspended)
   RemoteCatalogService.instance.startBackgroundSync();
   _syncOnResume = AppLifecycleListener(
     onResume: () => RemoteCatalogService.instance.syncAll(),

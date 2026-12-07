@@ -3,12 +3,42 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../config/supabase_config.dart';
 
+/// Administrator roles (see supabase/schema.sql).
+enum AdminRole {
+  superAdmin('super_admin', 'Super Admin',
+      'Everything, including the team, security settings and the audit log.'),
+  catalogEditor('catalog_editor', 'Catalog Editor',
+      'Edit the catalog, categories and brands, and review product requests.'),
+  support('support', 'Support',
+      'Manage shop accounts, plans and support notes. Read-only catalog.'),
+  viewer('viewer', 'Viewer', 'Read-only access to every page.');
+
+  final String value;
+  final String label;
+  final String description;
+  const AdminRole(this.value, this.label, this.description);
+
+  static AdminRole? fromValue(String? v) {
+    for (final r in values) {
+      if (r.value == v) return r;
+    }
+    return null;
+  }
+}
+
+enum LoginStep { done, needsMfa, failed, checkEmail }
+
+class LoginOutcome {
+  final LoginStep step;
+  final String? message;
+  const LoginOutcome(this.step, [this.message]);
+}
+
 /// Authentication for the Administrator web portal, backed by Supabase Auth.
 ///
-/// A user may enter the portal only if they are listed in the `admins` table
-/// (see supabase/schema.sql). Sessions persist across page reloads.
-///
-/// Lives only in the admin web build and is never referenced by the shop app.
+/// A user may enter the portal only if they are listed in the `admins` table.
+/// Admins who enabled two-factor authentication must enter a code from their
+/// authenticator app after their password. Sessions persist across reloads.
 class AdminAuthService extends ChangeNotifier {
   static final AdminAuthService instance = AdminAuthService._internal();
   AdminAuthService._internal();
@@ -16,79 +46,258 @@ class AdminAuthService extends ChangeNotifier {
   bool _isAuthenticated = false;
   bool get isAuthenticated => _isAuthenticated;
 
-  String? get email => SupabaseConfig.isReady ? SupabaseConfig.client.auth.currentUser?.email : null;
+  AdminRole? _role;
+  AdminRole? get role => _role;
+
+  String? _email;
+  String? get email => _email ?? _auth?.currentUser?.email;
+
+  String? get userId => _auth?.currentUser?.id;
+
+  /// Set while the password was accepted but a 2FA code is still required.
+  String? _mfaFactorId;
+  bool get needsMfa => _mfaFactorId != null;
+
+  /// Why the admin was signed out (e.g. inactivity), shown on the login page.
+  String? signOutReason;
+
+  bool get isSuperAdmin => _role == AdminRole.superAdmin;
+  bool get canEditCatalog => _role == AdminRole.superAdmin || _role == AdminRole.catalogEditor;
+  bool get canManageShops => _role == AdminRole.superAdmin || _role == AdminRole.support;
+
+  GoTrueClient? get _auth => SupabaseConfig.isReady ? SupabaseConfig.client.auth : null;
 
   StreamSubscription<AuthState>? _authSub;
 
   /// Restore a saved session (if it still belongs to an admin) and keep in
   /// sync with sign-outs / expired sessions.
   Future<void> init() async {
-    if (!SupabaseConfig.isReady) return;
-    final auth = SupabaseConfig.client.auth;
+    final auth = _auth;
+    if (auth == null) return;
 
     if (auth.currentSession != null) {
       try {
-        _isAuthenticated = await _isAdmin();
+        final outcome = await _afterPassword(logSignIn: false);
+        if (outcome.step == LoginStep.failed) await auth.signOut();
       } catch (_) {
-        _isAuthenticated = false;
+        _clear();
       }
-      if (!_isAuthenticated) await auth.signOut();
     }
 
     _authSub ??= auth.onAuthStateChange.listen((data) {
-      if (data.event == AuthChangeEvent.signedOut && _isAuthenticated) {
-        _isAuthenticated = false;
+      if (data.event == AuthChangeEvent.signedOut && (_isAuthenticated || needsMfa)) {
+        _clear();
         notifyListeners();
       }
     });
     notifyListeners();
   }
 
-  Future<bool> _isAdmin() async {
-    final result = await SupabaseConfig.client.rpc('is_admin');
-    return result == true;
+  void _clear() {
+    _isAuthenticated = false;
+    _role = null;
+    _email = null;
+    _mfaFactorId = null;
   }
 
-  /// Sign in. Returns null on success, or an error message to show.
-  Future<String?> login({required String email, required String password}) async {
-    if (!SupabaseConfig.isReady) {
-      return 'Online database is not configured. Run with --dart-define-from-file=supabase.json';
+  /// Sign in with email and password.
+  Future<LoginOutcome> login({required String email, required String password}) async {
+    final auth = _auth;
+    if (auth == null) {
+      return const LoginOutcome(LoginStep.failed,
+          'Online database is not configured. Run with --dart-define-from-file=supabase.json');
     }
     if (email.trim().isEmpty || password.isEmpty) {
-      return 'Please enter your email and password';
+      return const LoginOutcome(LoginStep.failed, 'Please enter your email and password');
     }
+    signOutReason = null;
 
-    final auth = SupabaseConfig.client.auth;
     try {
       await auth.signInWithPassword(email: email.trim(), password: password);
     } on AuthException catch (e) {
-      return e.message;
+      return LoginOutcome(LoginStep.failed, e.message);
     } catch (_) {
-      return 'Could not reach the server. Check your internet connection.';
+      return const LoginOutcome(LoginStep.failed, 'Could not reach the server. Check your internet connection.');
     }
 
     try {
-      if (!await _isAdmin()) {
-        await auth.signOut();
-        return 'This account is not an administrator.';
-      }
+      final outcome = await _afterPassword(logSignIn: true);
+      if (outcome.step == LoginStep.failed) await auth.signOut();
+      return outcome;
     } catch (_) {
       await auth.signOut();
-      return 'Could not verify administrator access.';
+      _clear();
+      return const LoginOutcome(LoginStep.failed, 'Could not verify administrator access.');
     }
-
-    _isAuthenticated = true;
-    notifyListeners();
-    return null;
   }
 
-  Future<void> signOut() async {
-    _isAuthenticated = false;
+  /// Create an account for an invited administrator.
+  Future<LoginOutcome> acceptInvite({required String email, required String password}) async {
+    final auth = _auth;
+    if (auth == null) {
+      return const LoginOutcome(LoginStep.failed, 'Online database is not configured.');
+    }
+    if (password.length < 8) {
+      return const LoginOutcome(LoginStep.failed, 'Choose a password of at least 8 characters.');
+    }
+    try {
+      final res = await auth.signUp(
+        email: email.trim(),
+        password: password,
+        emailRedirectTo: kIsWeb ? Uri.base.origin : null,
+      );
+      if (res.session == null) {
+        return const LoginOutcome(LoginStep.checkEmail,
+            'Account created. Open the confirmation link we emailed you, then sign in here.');
+      }
+      final outcome = await _afterPassword(logSignIn: true);
+      if (outcome.step == LoginStep.failed) await auth.signOut();
+      return outcome;
+    } on AuthException catch (e) {
+      return LoginOutcome(LoginStep.failed, e.message);
+    } catch (_) {
+      return const LoginOutcome(LoginStep.failed, 'Could not reach the server.');
+    }
+  }
+
+  /// After the password is accepted: claim any invitation, require the 2FA
+  /// code if the user enabled it, then load the admin profile.
+  Future<LoginOutcome> _afterPassword({required bool logSignIn}) async {
+    final auth = _auth!;
+    try {
+      await SupabaseConfig.client.rpc('claim_admin_invite');
+    } catch (_) {
+      // Older database without invitations, or no invitation: ignore.
+    }
+
+    final aal = auth.mfa.getAuthenticatorAssuranceLevel();
+    if (aal.nextLevel == AuthenticatorAssuranceLevels.aal2 &&
+        aal.currentLevel != AuthenticatorAssuranceLevels.aal2) {
+      final factors = (auth.currentUser?.factors ?? const <Factor>[])
+          .where((f) => f.factorType == FactorType.totp && f.status == FactorStatus.verified)
+          .toList();
+      if (factors.isNotEmpty) {
+        _mfaFactorId = factors.first.id;
+        _isAuthenticated = false;
+        notifyListeners();
+        return const LoginOutcome(LoginStep.needsMfa);
+      }
+    }
+    return _loadProfile(logSignIn: logSignIn);
+  }
+
+  Future<LoginOutcome> _loadProfile({required bool logSignIn}) async {
+    final me = await SupabaseConfig.client.rpc('admin_me');
+    final role = me is Map ? AdminRole.fromValue(me['role'] as String?) : null;
+    if (role == null) {
+      _clear();
+      return const LoginOutcome(LoginStep.failed, 'This account is not an administrator.');
+    }
+    _role = role;
+    _email = (me as Map)['email'] as String?;
+    _mfaFactorId = null;
+    _isAuthenticated = true;
     notifyListeners();
-    if (SupabaseConfig.isReady) {
+    if (logSignIn) unawaited(logAction('auth.sign_in', 'admin', entityId: userId, summary: _email));
+    return const LoginOutcome(LoginStep.done);
+  }
+
+  /// Second step of sign-in: the 6-digit code from the authenticator app.
+  Future<LoginOutcome> verifyMfa(String code) async {
+    final auth = _auth;
+    final factorId = _mfaFactorId;
+    if (auth == null || factorId == null) {
+      return const LoginOutcome(LoginStep.failed, 'Sign in again.');
+    }
+    try {
+      await auth.mfa.challengeAndVerify(factorId: factorId, code: code.trim());
+    } on AuthException catch (e) {
+      return LoginOutcome(LoginStep.needsMfa, e.message);
+    } catch (_) {
+      return const LoginOutcome(LoginStep.needsMfa, 'Could not verify the code. Try again.');
+    }
+    try {
+      final outcome = await _loadProfile(logSignIn: true);
+      if (outcome.step == LoginStep.failed) await auth.signOut();
+      return outcome;
+    } catch (_) {
+      await auth.signOut();
+      _clear();
+      return const LoginOutcome(LoginStep.failed, 'Could not verify administrator access.');
+    }
+  }
+
+  Future<void> signOut({String? reason}) async {
+    signOutReason = reason;
+    _clear();
+    notifyListeners();
+    final auth = _auth;
+    if (auth != null) {
       try {
-        await SupabaseConfig.client.auth.signOut();
+        await auth.signOut();
       } catch (_) {}
+    }
+  }
+
+  // ── Own two-factor authentication ─────────────────────────────────────────
+
+  /// Verified authenticator apps of the signed-in admin.
+  Future<List<Factor>> verifiedFactors() async {
+    final res = await _auth!.mfa.listFactors();
+    return res.totp;
+  }
+
+  /// Start adding an authenticator app. Returns the secret and QR data.
+  Future<AuthMFAEnrollResponse> startMfaEnrollment() async {
+    final auth = _auth!;
+    // Remove abandoned, unverified attempts first.
+    for (final f in auth.currentUser?.factors ?? const <Factor>[]) {
+      if (f.status != FactorStatus.verified) {
+        try {
+          await auth.mfa.unenroll(f.id);
+        } catch (_) {}
+      }
+    }
+    return auth.mfa.enroll(
+      factorType: FactorType.totp,
+      issuer: 'StockPulse Admin',
+      friendlyName: 'Authenticator ${DateTime.now().millisecondsSinceEpoch}',
+    );
+  }
+
+  /// Finish adding an authenticator app with the first code it shows.
+  Future<void> confirmMfaEnrollment(String factorId, String code) async {
+    await _auth!.mfa.challengeAndVerify(factorId: factorId, code: code.trim());
+    unawaited(logAction('auth.mfa_enabled', 'admin', entityId: userId, summary: email));
+  }
+
+  Future<void> removeMfaFactor(String factorId) async {
+    await _auth!.mfa.unenroll(factorId);
+    unawaited(logAction('auth.mfa_disabled', 'admin', entityId: userId, summary: email));
+  }
+
+  // ── Audit ─────────────────────────────────────────────────────────────────
+
+  /// Record an action that happens outside the database (sign-in, exports,
+  /// imports). Best effort.
+  Future<void> logAction(
+    String action,
+    String entityType, {
+    String? entityId,
+    String? summary,
+    Map<String, dynamic>? details,
+  }) async {
+    if (!SupabaseConfig.isReady) return;
+    try {
+      await SupabaseConfig.client.rpc('log_admin_action', params: {
+        'p_action': action,
+        'p_entity_type': entityType,
+        'p_entity_id': entityId,
+        'p_summary': summary,
+        'p_details': details,
+      });
+    } catch (e) {
+      debugPrint('Audit log skipped: $e');
     }
   }
 }

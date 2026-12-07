@@ -90,7 +90,7 @@ class _BarcodeNotFoundDialogState extends State<BarcodeNotFoundDialog> {
 
     try {
       // Pull from the admin's main online catalog (Supabase).
-      final product = await RemoteCatalogService.instance.lookupBarcode(widget.barcode);
+      final product = await RemoteCatalogService.instance.lookupBarcode(widget.barcode, shop: widget.shop);
 
       if (!mounted) return;
 
@@ -106,6 +106,12 @@ class _BarcodeNotFoundDialogState extends State<BarcodeNotFoundDialog> {
           _state = _DialogState.notFoundOnline;
         });
       }
+    } on ShopSuspendedException catch (e) {
+      if (!mounted) return;
+      setState(() => _state = _DialogState.initial);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$e'), backgroundColor: AppColors.error),
+      );
     } on OnlineUnavailableException catch (e) {
       if (!mounted) return;
       setState(() => _state = _DialogState.initial);
