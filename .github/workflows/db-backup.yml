@@ -36,7 +36,7 @@ jobs:
             | gzip -9 \
             | gpg --batch --yes --symmetric --cipher-algo AES256 --passphrase-fd 3 \
                   -o "stockpulse-$(date -u +%F).sql.gz.gpg" 3<<<"$PASSPHRASE"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.cfg.outputs.skip != 'true'
         with:
           name: db-backup
