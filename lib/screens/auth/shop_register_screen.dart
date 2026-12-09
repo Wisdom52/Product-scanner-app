@@ -75,7 +75,7 @@ class _ShopRegisterScreenState extends State<ShopRegisterScreen> {
   Widget build(BuildContext context) {
     return AuthPage(
       title: 'Register your Duka',
-      subtitle: 'Create your shop account. You will log in with your phone number and password.',
+      subtitle: 'Create your shop account.',
       footer: AuthFooterLink(
         prompt: 'Already registered?',
         action: 'Log in',
