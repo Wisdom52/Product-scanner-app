@@ -5,7 +5,7 @@ import '../theme/app_colors.dart';
 class EmptyStateWidget extends StatelessWidget {
   final IconData icon;
   final String title;
-  final String description;
+  final String? description;
   final String? actionLabel;
   final VoidCallback? onAction;
   final Color accentColor;
@@ -15,7 +15,7 @@ class EmptyStateWidget extends StatelessWidget {
     super.key,
     required this.icon,
     required this.title,
-    required this.description,
+    this.description,
     this.actionLabel,
     this.onAction,
     this.accentColor = AppColors.adminPrimary,
@@ -48,14 +48,16 @@ class EmptyStateWidget extends StatelessWidget {
                 color: AppColors.textPrimary, letterSpacing: -0.3,
               ),
             ),
-            const SizedBox(height: 8),
-            Text(
-              description,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 13, color: AppColors.textSecondary, height: 1.5,
+            if (description != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                description!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 13, color: AppColors.textSecondary, height: 1.5,
+                ),
               ),
-            ),
+            ],
             if (actionLabel != null && onAction != null) ...[
               const SizedBox(height: 24),
               ElevatedButton.icon(
