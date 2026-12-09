@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'package:cross_file/cross_file.dart';
 import 'package:csv/csv.dart';
 import 'package:file_picker/file_picker.dart';
 import '../../models/product.dart';
@@ -67,24 +66,17 @@ class ImportService {
 
   /// Pick an external file (.csv, .json, .txt) using native system document picker
   Future<ParsedImportData?> pickAndParseFile() async {
-    final result = await FilePicker.platform.pickFiles(
+    final files = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['csv', 'json', 'txt'],
-      withData: true,
     );
 
-    if (result == null || result.files.isEmpty) {
+    if (files.isEmpty) {
       return null;
     }
 
-    final file = result.files.first;
-    String content = '';
-
-    if (file.bytes != null) {
-      content = utf8.decode(file.bytes!);
-    } else if (file.path != null) {
-      content = await XFile(file.path!).readAsString();
-    }
+    final file = files.first;
+    final content = utf8.decode(await file.readAsBytes());
 
     if (content.trim().isEmpty) {
       throw Exception('The selected file is empty.');

@@ -267,9 +267,9 @@ class ExportService {
       await file.saveTo(file.name);
       return;
     }
-    await Share.shareXFiles(
-      [file],
+    await SharePlus.instance.share(ShareParams(
+      files: [file],
       subject: subject ?? 'StockPulse Database Export',
-    );
+    ));
   }
 }

@@ -92,10 +92,10 @@ class ReceiptDialog extends StatelessWidget {
       final tempDir = await getTemporaryDirectory();
       final file = File('${tempDir.path}/Receipt_${sale.receiptNumber}.txt');
       await file.writeAsString(buffer.toString());
-      await Share.shareXFiles(
-        [XFile(file.path)],
+      await SharePlus.instance.share(ShareParams(
+        files: [XFile(file.path)],
         subject: 'Receipt ${sale.receiptNumber} - ${shop.name}',
-      );
+      ));
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
