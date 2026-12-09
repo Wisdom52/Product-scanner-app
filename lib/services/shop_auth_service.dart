@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import '../config/app_info.dart';
 import '../config/supabase_config.dart';
 import '../models/shop.dart';
@@ -204,7 +205,7 @@ class ShopAuthService extends ChangeNotifier {
       return await _startSession(res, keepSignedIn: keepSignedIn);
     } catch (e) {
       debugPrint('Shop sign-in failed: $e');
-      return _unreachable;
+      return networkErrorMessage(e);
     }
   }
 
@@ -233,7 +234,7 @@ class ShopAuthService extends ChangeNotifier {
       return await _startSession(res, keepSignedIn: true);
     } catch (e) {
       debugPrint('Shop sign-up failed: $e');
-      return _unreachable;
+      return networkErrorMessage(e);
     }
   }
 
@@ -335,7 +336,7 @@ class ShopAuthService extends ChangeNotifier {
       if (res is Map && res['signed_out'] == true) await handleSessionEnded(error);
       return error;
     } catch (e) {
-      return _unreachable;
+      return networkErrorMessage(e);
     }
   }
 
@@ -366,7 +367,7 @@ class ShopAuthService extends ChangeNotifier {
       res = await SupabaseConfig.client.rpc(fn, params: {'p_token': token, ...params}).timeout(_timeout);
     } catch (e) {
       debugPrint('$fn failed: $e');
-      throw _unreachable;
+      throw networkErrorMessage(e);
     }
     if (res is! Map) throw 'Unexpected response from the server. Please try again.';
     if (res['success'] != true) {
@@ -410,7 +411,7 @@ class ShopAuthService extends ChangeNotifier {
       notifyListeners();
       return null;
     } catch (e) {
-      return _unreachable;
+      return networkErrorMessage(e);
     }
   }
 
@@ -428,6 +429,15 @@ class ShopAuthService extends ChangeNotifier {
       'The StockPulse server is not configured in this build, so you can\'t sign in yet.';
   static const _unreachable =
       'Couldn\'t reach StockPulse. Check your internet connection and try again.';
+  static const _serverError =
+      'StockPulse\'s server couldn\'t complete this request. Please try again later, '
+      'or contact StockPulse support if it keeps happening.';
+
+  /// The message for a failed server call. A server-side error (the server
+  /// was reached but rejected the call, e.g. its database is out of date) is
+  /// not reported as a connection problem.
+  static String networkErrorMessage(Object e) =>
+      e is PostgrestException ? _serverError : _unreachable;
 }
 
 enum _Check { ok, ended, offline }

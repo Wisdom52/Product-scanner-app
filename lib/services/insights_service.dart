@@ -179,7 +179,7 @@ class InsightsService extends ChangeNotifier {
       return null;
     } catch (e) {
       debugPrint('Insights consent change failed: $e');
-      return 'Couldn\'t reach StockPulse. Check your internet connection and try again.';
+      return ShopAuthService.networkErrorMessage(e);
     }
   }
 
