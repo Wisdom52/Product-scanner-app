@@ -272,6 +272,8 @@ lib/
 
 **Administrators** must use two-factor authentication. They set up an authenticator app on their first sign-in. Only invited email addresses can create an account.
 
+Codes sent by email can't replace the authenticator app. Supabase's built-in two-factor support only offers authenticator apps and SMS, and admin access in the database (`admin_role()`) requires a verified second factor. Email codes would need a custom verification step, an Edge Function and an email provider. They are also weaker, because whoever controls the inbox can reset the password too.
+
 **Before going live**, work through the checklist in [docs/OPERATIONS.md](docs/OPERATIONS.md). It covers Supabase settings, release signing, hosting headers, backups and incident response. Security reports: see [SECURITY.md](SECURITY.md).
 
 Without `supabase.json`, the shop app can't log in or register. Only "Check Online Database" and sending requests are unavailable; requests are queued until the app is built with Supabase settings.
@@ -283,7 +285,8 @@ Without `supabase.json`, the shop app can't log in or register. Only "Check Onli
 ## 🛠️ Build & Run
 
 ### Prerequisites
-- Flutter SDK ≥ 3.22 (tested on 3.47.9 stable)
+- Flutter SDK ≥ 3.47 (tested on 3.47.9 stable)
+- JDK 17 (needed for the Android build)
 - Android SDK API 21+
 - Connected Android device or emulator
 
@@ -322,9 +325,29 @@ Web output: `build/web/`. Deploy it to any static host (Firebase Hosting, Netlif
 
 `web/sqlite3.wasm` and `web/sqflite_sw.js` provide SQLite in the browser. If they go missing, regenerate them with `dart run sqflite_common_ffi_web:setup`.
 
+### Android build notes
+
+The Android build uses Groovy Gradle files (`android/settings.gradle`, `android/build.gradle`, `android/app/build.gradle`) and AGP's built-in Kotlin (`android.builtInKotlin=true` in `android/gradle.properties`). `settings.gradle` declares the Kotlin plugin with `apply false`. That line only sets the Kotlin version (AGP 9.0 bundles 2.2.10, below Flutter's minimum). Don't add `kotlin-android` back to `app/build.gradle`.
+
+### Troubleshooting
+
+| Symptom | Cause and fix |
+| --- | --- |
+| Phone: *"StockPulse's server couldn't complete this request"* | The server was reached but rejected the call. Usually the database is older than the app: re-run `supabase/schema.sql`. |
+| Phone: *"Couldn't reach StockPulse. Check your internet connection"* | No connection, or the request timed out. If the phone is online, check that the Supabase project isn't paused. |
+| Phone: *"The StockPulse server is not configured in this build"* | The app was built without `--dart-define-from-file=supabase.json`. |
+| Admin portal shows *"This part of the portal could not be displayed"* | A screen failed to build. Open the browser console (F12) for the error, and check that `supabase/schema.sql` has been run. |
+
 ---
 
 ## 📜 Changelog
+
+### Dec 2026: Production clean-up and build fixes
+- Removed design mockups, the design spec and duplicate Kotlin DSL Gradle files from the repository.
+- Android moved to AGP built-in Kotlin (Flutter had warned that applying the Kotlin Gradle Plugin will break future builds). Java target raised to 17.
+- Upgraded `mobile_scanner` 5 → 7, `share_plus` 10 → 13 and `file_picker` 8 → 13, and ported the code to their new APIs.
+- The admin portal no longer starts blank when a startup step fails, and shows a message if a screen can't be built.
+- The phone no longer reports server errors (for example, a database that hasn't been updated) as a lost internet connection.
 
 ### Dec 2026: Security hardening for production
 **Re-run `supabase/schema.sql`** after updating. Shops and admins must also install or open the new app and portal versions: the old ones can no longer send requests or look up products.
