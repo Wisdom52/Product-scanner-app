@@ -2,7 +2,7 @@
 
 An offline-first Android mobile application built with **Flutter**, **Dart**, **SQLite (sqflite)**, and **`mobile_scanner`** for two distinct user roles: **Administrators** who manage the master FMCG product catalog, and **Shop Owners / Merchants** who run their shop inventory, POS cashier, sales tracking, expense management, customer credit/debts, and financial analytics — all referencing the central SQLite database without filling in product details manually.
 
-Styled with the **StockPulse Design System** (Deep Emerald `#0F766E`, Mint Accent `#14B8A6`, and Slate Charcoal `#0F172A`) for fast, high-contrast, sunlight-legible retail operations. Full design system specification is documented in [`ScannerDesign.md`](ScannerDesign.md).
+Styled with the **StockPulse Design System** (Deep Emerald `#0F766E`, Mint Accent `#14B8A6`, and Slate Charcoal `#0F172A`) for fast, high-contrast, sunlight-legible retail operations.
 
 ---
 
@@ -179,7 +179,7 @@ Aggregated sell-out data for FMCG brands, built only from shops that turned on *
 
 ## 🎨 Design System
 
-The application follows the **StockPulse Design System**, specified in [`ScannerDesign.md`](ScannerDesign.md). Both Admin and Shop portals share a unified visual language:
+The application follows the **StockPulse Design System**. Tokens live in `lib/theme/`. Both Admin and Shop portals share a unified visual language:
 
 - **Palette**: Deep Emerald (`#0F766E`), Mint Accent (`#14B8A6`), Slate Charcoal (`#0F172A`), Settlement Green (`#10B981`), Amber Warning (`#F59E0B`), and Error Crimson (`#EF4444`).
 - **Typography**: Plus Jakarta Sans for headlines and branding; Inter with tabular numbers (`tnum`) for prices, currencies (KSh), and stock counts.

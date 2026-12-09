@@ -31,7 +31,7 @@ The first super admin: create the user under **Authentication → Users → Add 
    keytool -genkey -v -keystore stockpulse-upload.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload
    ```
 2. Copy `android/key.properties.example` to `android/key.properties` and fill it in. The file is git-ignored.
-3. Change the application id from `com.example.product_scanner_app` to your own reverse-domain id (e.g. `ke.co.yourcompany.stockpulse`) in both `android/app/build.gradle` and `android/app/build.gradle.kts`. Google Play refuses `com.example`, and the id cannot change after the first upload.
+3. Change the application id from `com.example.product_scanner_app` to your own reverse-domain id (e.g. `ke.co.yourcompany.stockpulse`) in `android/app/build.gradle`. Google Play refuses `com.example`, and the id cannot change after the first upload.
 4. Build with obfuscation, and keep the symbols so crash reports can still be read:
    ```bash
    flutter build appbundle --release --obfuscate --split-debug-info=build/symbols --dart-define-from-file=supabase.json
